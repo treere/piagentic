@@ -229,7 +229,7 @@ export function evalWhen(expr: string, kind: string, risk: string): boolean {
   if (!expr.trim()) return true;
   const order: Record<string, number> = { low: 0, medium: 1, high: 2, unknown: -1 };
   return expr.split("&&").every((part) => {
-    const m = part.trim().match(/^(kind|risk)\s*(==|!=|<=|>=|<|>)\s*([a-z_]+)$/);
+    const m = part.trim().match(/^(kind|risk)\s*(==|!=|<=|>=|<|>)\s*["']?([a-z_]+)["']?$/);
     if (!m) return true;
     const [, field, op, val] = m;
     const left = field === "kind" ? kind : risk;
