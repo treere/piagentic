@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.db
+.dev_swarm.db
+.dev_swarm/
+AGENT_RUN.md

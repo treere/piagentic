@@ -1,0 +1,253 @@
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join, resolve, dirname } from "node:path";
+import { parse as parseToml } from "smol-toml";
+import { readFileSync as rf } from "node:fs";
+
+export interface McpServerDef { command?: string; args?: string[]; url?: string; tools?: string[] }
+export interface AgentDef {
+  name: string;
+  role: string;
+  purpose: string;
+  systemPrompt: string;
+  tools: string[];
+  model: string | null;
+  fallbackModel: string | null;
+  skills: string[];
+  mcp: string[];
+  writeTools: boolean | null;
+  nativeTools: string;
+  reasoningEffort: string;
+  toolCallsLimit: number | null;
+  historyMaxTurns: number | null;
+}
+export interface StepDef {
+  name: string;
+  uses: string; // "command" | "agent.<name>" | "fail" | "approval"
+  argv: string[];
+  onFail: "abort" | "retry_step";
+  retryFrom: string;
+  retry: number | null;
+  phase: string;
+  verify: boolean;
+  model: string | null;
+  when: string;
+}
+export interface DoneWhen { plan: boolean; testsPassed: boolean; approved: boolean; committed: boolean }
+export interface ProjectConfig {
+  worktreeSupported: boolean;
+  worktreeDefault: boolean;
+  commitToBase: boolean;
+  cleanupOnFailure: boolean;
+  pauseQueueOnFailure: boolean;
+  onFailure: string[];
+  baseBranch: string;
+  autoMergeBelow: string; // off|low|medium|high
+  coderCheck: string[];
+  coderWriteTools: boolean;
+  reasoningEffort: string;
+}
+export interface PipelineConfig {
+  agents: AgentDef[];
+  steps: StepDef[];
+  doneWhen: DoneWhen;
+  project: ProjectConfig;
+  mcpServers: Record<string, McpServerDef>;
+  source: string;
+  warnings: string[];
+}
+
+export const DEFAULT_AGENT_SYSTEM_PROMPTS: Record<string, string> = {
+  planner: "You are a senior planner. Respond with a concise engineering plan.",
+  coder: "You are a senior engineer. Make the smallest complete code change.",
+  tester: "You are a meticulous tester. Report command results exactly.",
+  reviewer: "You are a strict reviewer. Approve only verified, minimal changes.",
+  integrator: "You are a careful release engineer. Commit cleanly or fail loudly.",
+};
+
+const DEFAULT_PROJECT: ProjectConfig = {
+  worktreeSupported: true, worktreeDefault: false, commitToBase: false,
+  cleanupOnFailure: false, pauseQueueOnFailure: false, onFailure: [], baseBranch: "",
+  autoMergeBelow: "off", coderCheck: [], coderWriteTools: true, reasoningEffort: "",
+};
+
+function record(v: unknown): Record<string, unknown> {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+function str(v: unknown, d = ""): string { return typeof v === "string" ? v : d; }
+function strArr(v: unknown): string[] { return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; }
+function bool(v: unknown, d: boolean): boolean { return typeof v === "boolean" ? v : d; }
+
+function inlineFile(baseDir: string | null, ref: string): string {
+  if (!baseDir || !ref) return "";
+  const p = resolve(baseDir, ref);
+  return existsSync(p) ? rf(p, "utf8") : "";
+}
+
+export function parsePipeline(text: string, source: string, baseDir: string | null = null): PipelineConfig {
+  let raw: Record<string, unknown>;
+  try { raw = parseToml(text) as Record<string, unknown>; }
+  catch (e) { throw new Error(`invalid TOML in ${source}: ${(e as Error).message}`); }
+
+  const agents: AgentDef[] = ((raw.agents as unknown[]) ?? []).map((a) => {
+    const r = record(a);
+    const role = str(r.role, str(r.name, "coder"));
+    let prompt = str(r.system_prompt);
+    const file = str(r.system_prompt_file);
+    if (file) prompt = inlineFile(baseDir, file) || prompt;
+    const skillDocs: string[] = [];
+    for (const s of strArr(r.skills)) {
+      if (baseDir) {
+        const p = resolve(baseDir, "skills", s, "SKILL.md");
+        if (existsSync(p)) skillDocs.push(`## Skill: ${s}\n${rf(p, "utf8")}`);
+        else throw new Error(`skill '${s}' not found at ${p}`);
+      }
+    }
+    if (skillDocs.length) prompt = `${prompt}\n\n${skillDocs.join("\n\n")}`;
+    return {
+      name: str(r.name), role, purpose: str(r.purpose),
+      systemPrompt: prompt || (DEFAULT_AGENT_SYSTEM_PROMPTS[role] ?? ""),
+      tools: strArr(r.tools),
+      model: str(r.model) || null,
+      fallbackModel: str(r.fallback_model) || null,
+      skills: strArr(r.skills), mcp: strArr(r.mcp),
+      writeTools: typeof r.write_tools === "boolean" ? r.write_tools : null,
+      nativeTools: str(r.native_tools, "auto"),
+      reasoningEffort: str(r.reasoning_effort),
+      toolCallsLimit: typeof r.tool_calls_limit === "number" ? r.tool_calls_limit : null,
+      historyMaxTurns: typeof r.history_max_turns === "number" ? r.history_max_turns : null,
+    };
+  });
+  for (const a of agents) if (!a.name) throw new Error(`agent without name in ${source}`);
+
+  const steps: StepDef[] = ((raw.steps as unknown[]) ?? []).map((s) => {
+    const r = record(s);
+    return {
+      name: str(r.name), uses: str(r.uses, "command"), argv: strArr(r.argv),
+      onFail: str(r.on_fail, "abort") === "retry_step" ? "abort" as const : "abort" as const,
+      retryFrom: str(r.retry_from), retry: typeof r.retry === "number" ? r.retry : null,
+      phase: str(r.phase), verify: bool(r.verify, false),
+      model: str(r.model) || null, when: str(r.when),
+    } as StepDef;
+  });
+  // onFail fix-up (kept explicit for clarity)
+  ((raw.steps as unknown[]) ?? []).forEach((s, i) => {
+    if (str(record(s).on_fail) === "retry_step") steps[i].onFail = "retry_step";
+  });
+  for (const s of steps) if (!s.name) throw new Error(`step without name in ${source}`);
+
+  const dw = record(raw.done_when);
+  const doneWhen: DoneWhen = {
+    plan: bool(dw.plan, true), testsPassed: bool(dw.tests_passed, true),
+    approved: bool(dw.approved, true), committed: bool(dw.committed, true),
+  };
+
+  const pr = record(raw.project);
+  const project: ProjectConfig = {
+    ...DEFAULT_PROJECT,
+    worktreeSupported: bool(pr.worktree_supported, true),
+    worktreeDefault: bool(pr.worktree_default, false),
+    commitToBase: bool(pr.commit_to_base, false),
+    cleanupOnFailure: bool(pr.cleanup_on_failure, false),
+    pauseQueueOnFailure: bool(pr.pause_queue_on_failure, false),
+    onFailure: strArr(pr.on_failure),
+    baseBranch: str(pr.base_branch),
+    autoMergeBelow: str(pr.auto_merge_below, "off"),
+    coderCheck: strArr(pr.coder_check),
+    coderWriteTools: bool(pr.coder_write_tools, true),
+    reasoningEffort: str(pr.reasoning_effort),
+  };
+  if (project.commitToBase) project.worktreeDefault = false;
+
+  const mcpServers: Record<string, McpServerDef> = {};
+  const mcpRaw = record(record(raw.mcp).servers);
+  for (const [k, v] of Object.entries(mcpRaw)) {
+    const r = record(v);
+    mcpServers[k] = { command: str(r.command) || undefined, args: strArr(r.args), url: str(r.url) || undefined, tools: strArr(r.tools) };
+  }
+
+  return { agents, steps, doneWhen, project, mcpServers, source, warnings: [] };
+}
+
+export function defaultPipelineText(): string {
+  const here = dirname(new URL(import.meta.url).pathname);
+  const candidates = [join(here, "default_pipeline.toml"), join(here, "..", "src", "default_pipeline.toml")];
+  for (const c of candidates) if (existsSync(c)) return readFileSync(c, "utf8");
+  throw new Error("default_pipeline.toml not found next to config module");
+}
+
+export function defaultPipeline(): PipelineConfig {
+  return parsePipeline(defaultPipelineText(), "default");
+}
+
+export function listNamedPipelines(workspaceDir: string): string[] {
+  const dirs = [join(workspaceDir, ".devswarm", "pipelines")];
+  const names: string[] = [];
+  for (const d of dirs) {
+    if (!existsSync(d)) continue;
+    for (const f of readdirSync(d)) if (f.endsWith(".toml")) names.push(f.replace(/\.toml$/, ""));
+  }
+  return names.sort();
+}
+
+/** Resolve pipeline for a workspace. Precedence: explicit path > .devswarm/pipeline.toml > devswarm.toml > named > built-in default. */
+export function resolvePipeline(workspaceDir: string, explicitPath?: string | null, pipelineName?: string): PipelineConfig {
+  const ws = resolve(workspaceDir);
+  if (explicitPath) {
+    const p = resolve(explicitPath);
+    if (!existsSync(p)) throw new Error(`pipeline config not found: ${p}`);
+    const cfg = parsePipeline(readFileSync(p, "utf8"), `explicit:${p}`, dirname(p));
+    cfg.source = `explicit:${p}`;
+    return cfg;
+  }
+  if (pipelineName) {
+    const named = join(ws, ".devswarm", "pipelines", `${pipelineName}.toml`);
+    if (!existsSync(named)) throw new Error(`named pipeline '${pipelineName}' not found at ${named}`);
+    const cfg = parsePipeline(readFileSync(named, "utf8"), `named:${named}`, dirname(named));
+    cfg.source = `named:${named}`;
+    return cfg;
+  }
+  // .devswarm directory wins over devswarm.toml (mirrors agentic)
+  const dirPipeline = join(ws, ".devswarm", "pipeline.toml");
+  if (existsSync(dirPipeline)) {
+    const cfg = parsePipeline(readFileSync(dirPipeline, "utf8"), `project:${dirPipeline}`, join(ws, ".devswarm"));
+    cfg.source = `project:${dirPipeline}`;
+    return cfg;
+  }
+  const flat = join(ws, "devswarm.toml");
+  if (existsSync(flat)) {
+    const cfg = parsePipeline(readFileSync(flat, "utf8"), `project:${flat}`, ws);
+    cfg.source = `project:${flat}`;
+    return cfg;
+  }
+  const cfg = defaultPipeline();
+  cfg.source = "default";
+  return cfg;
+}
+
+/** Tiny `when` evaluator: supports `kind == x`, `risk < y`, combined with &&. Unknown exprs evaluate true. */
+export function evalWhen(expr: string, kind: string, risk: string): boolean {
+  if (!expr.trim()) return true;
+  const order: Record<string, number> = { low: 0, medium: 1, high: 2, unknown: -1 };
+  return expr.split("&&").every((part) => {
+    const m = part.trim().match(/^(kind|risk)\s*(==|!=|<=|>=|<|>)\s*([a-z_]+)$/);
+    if (!m) return true;
+    const [, field, op, val] = m;
+    const left = field === "kind" ? kind : risk;
+    const cmp = (order[left] ?? -1) - (order[val] ?? -1);
+    const eq = left === val;
+    switch (op) {
+      case "==": return eq; case "!=": return !eq;
+      case "<": return cmp < 0; case "<=": return cmp <= 0;
+      case ">": return cmp > 0; case ">=": return cmp >= 0;
+      default: return true;
+    }
+  });
+}
+
+export function effectiveBaseBranch(requested: string, pipeline: PipelineConfig): string {
+  return requested || pipeline.project.baseBranch || "";
+}
+export function effectiveWorktree(requested: boolean, pipeline: PipelineConfig): boolean {
+  if (pipeline.project.commitToBase) return false;
+  return requested || pipeline.project.worktreeDefault;
+}

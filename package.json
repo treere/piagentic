@@ -1,0 +1,32 @@
+{
+  "name": "piagentic",
+  "version": "0.1.0",
+  "description": "Automatic software factory: observable Pi-embedded agent team that plans, codes, tests, reviews and integrates software tasks.",
+  "type": "module",
+  "bin": {
+    "piagentic": "./dist/cli.js",
+    "dev-swarm": "./dist/cli.js",
+    "piagentic-mcp": "./dist/mcp-server.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && cp -r src/ui dist/ui && cp src/default_pipeline.toml dist/default_pipeline.toml",
+    "dev": "tsx src/cli.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.test.json"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.12.0",
+    "@modelcontextprotocol/sdk": "^1.17.0",
+    "smol-toml": "^1.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
+}
