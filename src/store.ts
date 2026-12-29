@@ -1,4 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import type { RunConfig, RunResult } from "./models.js";
 import type { RunEvent } from "./orchestrator.js";
 import { redactSecrets } from "./util.js";
@@ -24,6 +26,7 @@ export interface MemoryEntry { id: string; workspace: string; content: string; t
 export class RunStore {
   private db: DatabaseSync;
   constructor(path: string) {
+    if (path !== ":memory:") mkdirSync(dirname(path) || ".", { recursive: true });
     this.db = new DatabaseSync(path);
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS runs (
