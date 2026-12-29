@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parsePipeline, defaultPipeline, resolvePipeline } from "../src/config.js";
+import { parsePipeline, defaultPipeline, resolvePipeline, evalWhen } from "../src/config.js";
 
 describe("pipeline config", () => {
   it("parses agents/steps/done_when/project from agentic TOML schema", () => {
@@ -66,5 +66,11 @@ base_branch = "main"
 
   it("rejects invalid TOML", () => {
     expect(() => parsePipeline("this is = = not toml [[[", "bad")).toThrow();
+  });
+
+  it("evaluates quoted when expressions against kind", () => {
+    expect(evalWhen('kind != "chore"', "feature", "unknown")).toBe(true);
+    expect(evalWhen('kind != "chore"', "chore", "unknown")).toBe(false);
+    expect(evalWhen('kind == "chore"', "chore", "unknown")).toBe(true);
   });
 });
