@@ -417,7 +417,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
     while (idx < steps.length) {
       if (opts.signal?.aborted) { aborted = true; break; }
       const step = steps[idx];
-      const kind = result.plan?.kind ?? classifyTask(task);
+      const kind = config.taskKind !== "auto" ? config.taskKind : (result.plan?.kind ?? classifyTask(task));
       const risk = result.review?.risk ?? "unknown";
       if (step.when && !evalWhen(step.when, kind, risk)) {
         emit(opts, result, "step_skipped", `when '${step.when}' is false`, step.name);
