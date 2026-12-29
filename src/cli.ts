@@ -73,6 +73,8 @@ const MINIMAL_PIPELINE = `# piagentic pipeline (auto-discovered from .devswarm/p
 name = "plan"
 uses = "agent.planner"
 phase = "plan"
+on_fail = "retry_step"
+retry_from = "plan"
 
 [[steps]]
 name = "implement"
@@ -128,6 +130,7 @@ function baseConfig(args: Args): RunConfig {
     baseBranch: get(args, "base-branch"),
     pipelineName: get(args, "pipeline-name"),
     stallGateAfter: parseInt(get(args, "stall-gate-after", "0"), 10),
+    commandTimeout: parseInt(get(args, "command-timeout", String(DEFAULT_RUN_CONFIG.commandTimeout)), 10),
     taskKind: (get(args, "task-kind") as RunConfig["taskKind"]) || "auto",
   };
 }
