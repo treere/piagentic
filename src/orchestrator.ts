@@ -1,0 +1,472 @@
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve, relative } from "node:path";
+import type {
+  Plan, ReviewVerdict, RunConfig, RunResult,
+} from "./models.js";
+import { emptyResult, RISK_ORDER } from "./models.js";
+import {
+  resolvePipeline, evalWhen, effectiveBaseBranch, effectiveWorktree,
+  type PipelineConfig, type AgentDef, type StepDef,
+} from "./config.js";
+import type { SessionFactory, SessionLike } from "./agent-session.js";
+import { toolsForRole } from "./agent-session.js";
+import * as git from "./git.js";
+import { redactSecrets, cap, tail, classifyTask } from "./util.js";
+
+export class WorkspaceBusyError extends Error {}
+const busyWorkspaces = new Set<string>();
+
+export interface RunEvent {
+  runId: string; ts: string; kind: string;
+  step?: string; phase?: string; message?: string; data?: Record<string, unknown>;
+}
+
+export interface RunOptions {
+  pipeline?: PipelineConfig;
+  configPath?: string | null;
+  sessionFactory: SessionFactory;
+  signal?: AbortSignal;
+  onEvent?: (e: RunEvent) => void;
+  approve?: (runId: string, stepName: string) => Promise<boolean>;
+  memoryDigest?: string;
+  env?: Record<string, string>;
+}
+
+interface Attempt { step: string; ok: boolean; error: string; outputTail: string }
+
+const PHASE_BY_ROLE: Record<string, string> = {
+  planner: "plan", coder: "implement", tester: "test", reviewer: "review", integrator: "integrate",
+};
+
+function emit(opts: RunOptions, result: RunResult, kind: string, message = "", step = "", phase = "", data?: Record<string, unknown>) {
+  opts.onEvent?.({ runId: result.runId, ts: new Date().toISOString(), kind, step, phase, message, data });
+}
+
+function parseJsonObject(text: string): Record<string, unknown> | null {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try {
+    const v = JSON.parse(text.slice(start, end + 1));
+    return v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+  } catch { return null; }
+}
+
+function runArgv(cwd: string, argv: string[], timeoutSec: number, env?: Record<string, string>): Promise<{ exit: number | null; output: string }> {
+  return new Promise((res) => {
+    const child = spawn(argv[0], argv.slice(1), { cwd, env: { ...process.env, ...env } });
+    let out = "";
+    const timer = setTimeout(() => { child.kill("SIGKILL"); }, timeoutSec * 1000);
+    child.stdout.on("data", (d) => { out += String(d); if (out.length > 200_000) out = out.slice(-200_000); });
+    child.stderr.on("data", (d) => { out += String(d); if (out.length > 200_000) out = out.slice(-200_000); });
+    child.on("error", (e) => { clearTimeout(timer); res({ exit: null, output: `${out}\n${e.message}` }); });
+    child.on("close", (code) => { clearTimeout(timer); res({ exit: code, output: out }); });
+  });
+}
+
+function listFiles(ws: string, limit = 200): string[] {
+  const r = git.git(ws, ["ls-files"]);
+  if (r.status === 0 && r.stdout.trim()) return r.stdout.split("\n").filter(Boolean).slice(0, limit);
+  const out: string[] = [];
+  const walk = (d: string, depth: number) => {
+    if (depth < 0 || out.length >= limit) return;
+    for (const e of readdirSync(d)) {
+      if (e === ".git" || e === "node_modules") continue;
+      const p = join(d, e);
+      if (statSync(p).isDirectory()) walk(p, depth - 1); else out.push(relative(ws, p));
+    }
+  };
+  try { walk(ws, 2); } catch { /* ignore */ }
+  return out;
+}
+
+function buildContextPack(ws: string, filesToTouch: string[]): string {
+  const files = listFiles(ws);
+  let pack = `Repo files (${files.length}):\n${files.join("\n")}\n`;
+  let budget = 9000;
+  for (const f of filesToTouch.slice(0, 8)) {
+    const p = resolve(ws, f);
+    if (!existsSync(p) || !statSync(p).isFile()) continue;
+    const content = cap(redactSecrets(readFileSync(p, "utf8")), Math.min(budget, 2500));
+    pack += `\n--- ${f} ---\n${content}\n`;
+    budget -= content.length;
+    if (budget <= 0) break;
+  }
+  return cap(pack, 12000);
+}
+
+const TEST_CONFIG_RE = /(^|\/)(jest|vitest|pytest|babel|webpack|vite|rollup|tsconfig)[^/]*\.(config\.)?(js|ts|json|ini|toml|cfg)$|(^|\/)pytest\.ini$|(^|\/)setup\.cfg$|(^|\/)tox\.ini$/;
+const TEST_FILE_RE = /(^|\/)(test_[^/]*|[^/]*(_test|\.test|\.spec))\.[^/]+$|(^|\/)tests?\//;
+
+function riskFloor(changed: { path: string; del: number }[]): { risk: "low" | "medium" | "high"; signals: string[] } {
+  const signals: string[] = [];
+  let risk: "low" | "medium" | "high" = "low";
+  const bump = (r: "medium" | "high") => { if (RISK_ORDER[r] > RISK_ORDER[risk]) risk = r; };
+  for (const c of changed) {
+    if (TEST_CONFIG_RE.test(c.path)) { bump("high"); signals.push(`test-runner config changed: ${c.path}`); }
+    if (c.del > 0) { bump("medium"); signals.push(`deletions in ${c.path} (${c.del} lines)`); }
+    if (TEST_FILE_RE.test(c.path) && c.del > 0) { bump("high"); signals.push(`test file rewritten: ${c.path}`); }
+  }
+  if (changed.length > 12) { bump("medium"); signals.push(`many files changed (${changed.length})`); }
+  return { risk, signals };
+}
+
+interface StepOutcome { ok: boolean; error: string; outputTail: string }
+
+export async function runTask(task: string, workspaceDir: string, config: RunConfig, opts: RunOptions): Promise<RunResult> {
+  const ws = resolve(workspaceDir);
+  if (!existsSync(ws)) throw new Error(`workspace not found: ${ws}`);
+  if (busyWorkspaces.has(ws)) throw new WorkspaceBusyError(`workspace busy: ${ws}`);
+  busyWorkspaces.add(ws);
+
+  const result = emptyResult(task, ws);
+  const pipeline: PipelineConfig = opts.pipeline ?? resolvePipeline(ws, opts.configPath, config.pipelineName);
+  result.pipelineSource = pipeline.source;
+  const attempts: Attempt[] = [];
+  let contextPack = "";
+  let lastFailureLine = "";
+  let execWs = ws;
+  let worktreePath: string | null = null;
+  const allSessions: SessionLike[] = [];
+  let taskBranch = "";
+  let originalBranch = "";
+
+  const fail = async (msg: string) => {
+    result.outcome = opts.signal?.aborted ? "CANCELLED" : "FAILED";
+    result.phase = opts.signal?.aborted ? "cancelled" : "failed";
+    result.error = msg;
+    result.finishedAt = new Date().toISOString();
+    if (pipeline.project.cleanupOnFailure && !worktreePath) {
+      const note = git.stashLeftovers(execWs, `devswarm-${result.runId}`);
+      if (note) result.warnings.push(note);
+    }
+    if (pipeline.project.onFailure.length) {
+      const r = await runArgv(execWs, pipeline.project.onFailure, config.commandTimeout, opts.env);
+      if (r.exit !== 0) result.warnings.push(`on_failure hook exited ${r.exit}`);
+    }
+    emit(opts, result, "run_finished", msg);
+  };
+
+  try {
+    if (!git.isRepo(ws)) result.warnings.push("workspace is not a git repository; git operations will be skipped where possible");
+    originalBranch = git.isRepo(ws) ? git.currentBranch(ws) : "";
+    const baseBranch = effectiveBaseBranch(config.baseBranch, pipeline);
+    const useWorktree = effectiveWorktree(config.worktree, pipeline) && !pipeline.project.commitToBase;
+    if (useWorktree && !pipeline.project.worktreeSupported) {
+      throw new Error("worktree mode requested but project sets worktree_supported = false");
+    }
+
+    // --- prepare execution geometry ---
+    if (git.isRepo(ws)) {
+      if (useWorktree) {
+        taskBranch = git.taskBranchName(result.runId, task);
+        worktreePath = mkdtempSync(join(tmpdir(), `piagentic-${result.runId}-`));
+        rmSync(worktreePath, { recursive: true, force: true });
+        git.worktreeAddNew(ws, taskBranch, worktreePath, baseBranch || "HEAD");
+        execWs = worktreePath;
+      } else if (!pipeline.project.commitToBase) {
+        taskBranch = git.taskBranchName(result.runId, task);
+        if (baseBranch && baseBranch !== git.currentBranch(ws)) {
+          if (!git.isClean(ws)) throw new Error(`cannot check out base branch '${baseBranch}' on a dirty tree`);
+          if (!git.branchExists(ws, baseBranch)) throw new Error(`base branch not found: ${baseBranch}`);
+          git.checkoutBranch(ws, baseBranch);
+        }
+        originalBranch = git.currentBranch(ws);
+        if (!git.branchExists(ws, taskBranch)) git.createBranch(ws, taskBranch);
+        git.checkoutBranch(ws, taskBranch);
+      } else {
+        taskBranch = git.currentBranch(ws);
+        result.warnings.push("commit_to_base: committing directly on current branch");
+      }
+      result.integration.branch = taskBranch;
+      result.integration.baseCommit = git.headCommit(execWs);
+    }
+
+    const agentByName = new Map(pipeline.agents.map((a) => [a.name, a]));
+    const builtins: Record<string, AgentDef> = {};
+    for (const role of ["planner", "coder", "tester", "reviewer", "integrator"]) {
+      builtins[role] = {
+        name: role, role, purpose: "",
+        systemPrompt: "",
+        tools: role === "coder" ? ["read", "write"] : role === "tester" ? ["read", "command"] : role === "reviewer" ? ["read", "git_read"] : ["read"],
+        model: null, fallbackModel: null, skills: [], mcp: [], writeTools: null,
+        nativeTools: "auto", reasoningEffort: "", toolCallsLimit: null, historyMaxTurns: null,
+      };
+    }
+    const getAgent = (name: string): AgentDef => agentByName.get(name) ?? builtins[name] ?? {
+      ...builtins.coder, name, role: "coder",
+    };
+
+    const sessions = new Map<string, SessionLike>();
+    const getSession = async (agent: AgentDef, step: StepDef): Promise<SessionLike> => {
+      const key = agent.name;
+      let s = sessions.get(key);
+      if (s) return s;
+      const system = agent.systemPrompt || undefined;
+      s = await opts.sessionFactory({
+        cwd: execWs, role: agent.role, name: agent.name,
+        systemPrompt: system ?? "",
+        tools: toolsForRole(agent.role, agent.tools, pipeline.project.coderWriteTools && agent.writeTools !== false),
+        model: step.model ?? agent.model ?? config.model,
+        thinking: agent.reasoningEffort || pipeline.project.reasoningEffort || "",
+        coderCheck: agent.role === "coder" ? pipeline.project.coderCheck : [],
+        workspaceRoot: ws,
+        onEvent: (e) => emit(opts, result, "agent_event", "", step.name, "", { agent: agent.name, event: (e as { type?: string })?.type ?? "event" }),
+      });
+      sessions.set(key, s);
+      allSessions.push(s);
+      return s;
+    };
+
+    const buildCoderBrief = (): string => {
+      const parts = [`Task: ${task}`];
+      if (result.plan) parts.push(`Plan: ${result.plan.summary}\nSteps: ${result.plan.steps.join("; ")}`);
+      if (contextPack) parts.push(`Context pack:\n${contextPack}`);
+      if (opts.memoryDigest) parts.push(`Memory from previous runs:\n${opts.memoryDigest}`);
+      if (lastFailureLine) parts.push(`Latest failure: ${lastFailureLine}`);
+      if (result.review && !result.review.approved) {
+        parts.push(`Reviewer verdict: ${result.review.comments}\nRequested changes: ${result.review.requestedChanges.join("; ")}`);
+      }
+      if (result.testReport) parts.push(`Last test report: passed=${result.testReport.passed} exit=${result.testReport.exitCode}\n${tail(result.testReport.outputTail, 2000)}`);
+      const recent = attempts.filter((a) => a.outputTail).slice(-2);
+      if (recent.length) parts.push(`Recent step outputs:\n${recent.map((a) => `[${a.step}] ${a.outputTail}`).join("\n")}`);
+      if (attempts.length > 1) parts.push(`Earlier failures (newest first):\n${attempts.slice(0, -1).reverse().map((a) => `[${a.step}] ${a.error}`).join("\n")}`);
+      return parts.join("\n\n");
+    };
+
+    const runAgentStep = async (agent: AgentDef, step: StepDef): Promise<StepOutcome> => {
+      const session = await getSession(agent, step);
+      const jsonInstruction = `\n\nRespond with ONLY a JSON object (no prose, no markdown fences) matching the requested schema.`;
+      let text = "";
+      if (agent.role === "planner") {
+        const kind = config.taskKind === "auto" ? classifyTask(task) : config.taskKind;
+        const prompt = `Plan this task in the workspace. Task: ${task}\nSuggested kind: ${kind}\n${opts.memoryDigest ? `Memory from previous runs:\n${opts.memoryDigest}\n` : ""}Inspect the repo with your read tools if needed. JSON schema: {"summary": string, "kind": "${kind}", "steps": string[], "files_to_touch": string[], "verify_plan": string[]}${jsonInstruction}`;
+        await session.prompt(prompt);
+        text = session.lastText();
+        const obj = parseJsonObject(text);
+        if (!obj || typeof obj.summary !== "string") return { ok: false, error: "planner returned unparseable output", outputTail: cap(redactSecrets(text), 1000) };
+        result.plan = {
+          summary: obj.summary as string,
+          kind: (typeof obj.kind === "string" && ["bugfix", "feature", "refactor", "docs", "chore"].includes(obj.kind)) ? obj.kind as Plan["kind"] : kind as Plan["kind"],
+          steps: Array.isArray(obj.steps) ? (obj.steps as unknown[]).filter((x): x is string => typeof x === "string") : [],
+          filesToTouch: Array.isArray(obj.files_to_touch) ? (obj.files_to_touch as unknown[]).filter((x): x is string => typeof x === "string") : [],
+          verifyPlan: Array.isArray(obj.verify_plan) ? (obj.verify_plan as unknown[]).filter((x): x is string => typeof x === "string") : [],
+        };
+        contextPack = buildContextPack(execWs, result.plan.filesToTouch);
+        return { ok: true, error: "", outputTail: "" };
+      }
+      if (agent.role === "coder") {
+        const prompt = `${buildCoderBrief()}\n\nMake the smallest complete change using your edit/write tools. Then finish with JSON: {"summary": string, "changed_files": string[]}${jsonInstruction}`;
+        await session.prompt(prompt);
+        text = session.lastText();
+        const obj = parseJsonObject(text);
+        const changed = git.isRepo(execWs) ? git.status(execWs).split("\n").filter(Boolean).map((l) => l.slice(3).trim()) : [];
+        const summary = obj && typeof obj.summary === "string" ? obj.summary : text.slice(0, 200);
+        emit(opts, result, "coder_changed", summary, step.name, "implement", { changedFiles: changed });
+        if (!obj && changed.length === 0) return { ok: false, error: "coder made no changes and returned unparseable output", outputTail: cap(redactSecrets(text), 1000) };
+        return { ok: true, error: "", outputTail: "" };
+      }
+      if (agent.role === "reviewer") {
+        const changed = git.isRepo(execWs) ? git.diffNumstat(execWs) : [];
+        const diff = git.isRepo(execWs) ? git.workingTreeDiff(execWs, 12000) : "";
+        const testTail = result.testReport ? `passed=${result.testReport.passed} exit=${result.testReport.exitCode}\n${tail(result.testReport.outputTail, 1500)}` : "(no test report yet)";
+        const prompt = `Review the current change. Task: ${task}\n${result.plan ? `Plan: ${result.plan.summary}` : ""}\nTest report: ${testTail}\nChanged files: ${changed.map((c) => c.path).join(", ")}\nDiff:\n${diff}\n\nJSON schema: {"approved": boolean, "comments": string, "requested_changes": string[], "risk": "low"|"medium"|"high", "risk_reason": string}${jsonInstruction}\nApprove only if minimal and verified. Reject rewrites of test files and changes to test-runner configs.`;
+        await session.prompt(prompt);
+        text = session.lastText();
+        const obj = parseJsonObject(text);
+        if (!obj || typeof obj.approved !== "boolean") return { ok: false, error: "reviewer returned unparseable output", outputTail: cap(redactSecrets(text), 1000) };
+        const floor = riskFloor(changed);
+        const llmRisk = (["low", "medium", "high"].includes(obj.risk as string) ? obj.risk : "low") as ReviewVerdict["risk"];
+        const risk = RISK_ORDER[floor.risk] > RISK_ORDER[llmRisk] ? floor.risk : llmRisk;
+        const forced = floor.signals.some((s) => s.startsWith("test-runner config") || s.startsWith("test file rewritten"));
+        result.review = {
+          approved: forced ? false : (obj.approved as boolean),
+          comments: String(obj.comments ?? ""),
+          requestedChanges: Array.isArray(obj.requested_changes) ? (obj.requested_changes as unknown[]).filter((x): x is string => typeof x === "string") : [],
+          risk,
+          riskReason: String(obj.risk_reason ?? ""),
+          riskSignals: [...floor.signals, ...(forced ? ["forced reject: protected test/config change"] : [])],
+        };
+        return { ok: result.review.approved, error: result.review.approved ? "" : `reviewer rejected: ${result.review.comments}`, outputTail: "" };
+      }
+      return { ok: false, error: `unsupported agent role for LLM step: ${agent.role}`, outputTail: "" };
+    };
+
+    const integrate = async (): Promise<StepOutcome> => {
+      if (!git.isRepo(execWs)) { result.integration.error = "not a git repository"; return { ok: false, error: result.integration.error, outputTail: "" }; }
+      try {
+        const message = `agent(${result.runId}): ${task}`.slice(0, 200);
+        const commit = git.commitAll(execWs, message);
+        result.integration.committed = true;
+        result.integration.commit = commit;
+        result.integration.branch = taskBranch || git.currentBranch(execWs);
+        if (config.allowPush && !pipeline.project.commitToBase) {
+          if (result.integration.branch === "main" || result.integration.branch === "master") throw new Error("refusing to push default branch");
+          if (git.hasRemote(execWs)) { git.push(execWs, result.integration.branch); result.integration.pushed = true; }
+          else result.warnings.push("push requested but no 'origin' remote");
+        }
+        if (config.openPr && result.integration.pushed) {
+          try { result.integration.prUrl = git.createPr(execWs, result.integration.branch, task.slice(0, 120)); }
+          catch (e) { result.warnings.push(`PR creation failed (non-fatal): ${(e as Error).message}`); }
+        }
+        // auto-merge below risk threshold (never implicit main/master is caller's base choice)
+        const below = pipeline.project.autoMergeBelow;
+        if (below && below !== "off" && result.review && !pipeline.project.commitToBase) {
+          const target = baseBranch || originalBranch;
+          const risk = result.review.risk;
+          if (target && target !== result.integration.branch && RISK_ORDER[risk] < RISK_ORDER[below]) {
+            try {
+              const mc = git.mergeBranch(ws, result.integration.branch, target, `Merge ${result.integration.branch} (${result.runId})`);
+              result.integration.merged = true; result.integration.mergedInto = target; result.integration.mergeCommit = mc;
+            } catch (e) { result.warnings.push(`auto-merge failed: ${(e as Error).message}`); }
+          }
+        }
+        return { ok: true, error: "", outputTail: "" };
+      } catch (e) {
+        result.integration.error = (e as Error).message;
+        return { ok: false, error: result.integration.error, outputTail: "" };
+      }
+    };
+
+    const runStep = async (step: StepDef): Promise<StepOutcome> => {
+      if (step.uses === "fail") return { ok: false, error: `step '${step.name}' is a fail step`, outputTail: "" };
+      if (step.uses === "command") {
+        if (!step.argv.length) return { ok: false, error: `command step '${step.name}' has no argv`, outputTail: "" };
+        const r = await runArgv(execWs, step.argv, config.commandTimeout, opts.env);
+        const output = redactSecrets(r.output);
+        if (step.verify) {
+          result.testReport = {
+            passed: r.exit === 0, incomplete: false, command: step.argv.join(" "),
+            exitCode: r.exit, outputTail: tail(output, 3000), error: r.exit === 0 ? "" : `exit ${r.exit}`,
+          };
+        }
+        return { ok: r.exit === 0, error: r.exit === 0 ? "" : `command exited ${r.exit}`, outputTail: tail(output, 2000) };
+      }
+      if (step.uses === "approval") {
+        if (config.skipApprovals) { emit(opts, result, "approval_auto", "auto-approved", step.name); return { ok: true, error: "", outputTail: "" }; }
+        if (!opts.approve) return { ok: false, error: "approval required but no approver configured", outputTail: "" };
+        const ok = await opts.approve(result.runId, step.name);
+        return { ok, error: ok ? "" : "approval denied", outputTail: "" };
+      }
+      if (step.uses.startsWith("agent.")) {
+        const agent = getAgent(step.uses.slice("agent.".length));
+        if (agent.role === "tester") {
+          if (!step.argv.length) {
+            result.testReport = { passed: false, incomplete: true, command: "", exitCode: null, outputTail: "", error: "tester step has no argv; verification incomplete" };
+            return { ok: false, error: "verification incomplete: tester step declares no argv", outputTail: "" };
+          }
+          const r = await runArgv(execWs, step.argv, config.commandTimeout, opts.env);
+          const output = redactSecrets(r.output);
+          result.testReport = {
+            passed: r.exit === 0, incomplete: false, command: step.argv.join(" "),
+            exitCode: r.exit, outputTail: tail(output, 3000), error: r.exit === 0 ? "" : `exit ${r.exit}`,
+          };
+          return { ok: r.exit === 0, error: r.exit === 0 ? "" : `tests exited ${r.exit}`, outputTail: tail(output, 2000) };
+        }
+        if (agent.role === "integrator") return integrate();
+        return runAgentStep(agent, step);
+      }
+      return { ok: false, error: `unknown step uses: ${step.uses}`, outputTail: "" };
+    };
+
+    // --- main loop with bounded retries ---
+    const steps = pipeline.steps;
+    let idx = 0;
+    let stallStreak = 0;
+    let lastErr = "";
+    let aborted = false;
+    emit(opts, result, "run_started", task);
+    while (idx < steps.length) {
+      if (opts.signal?.aborted) { aborted = true; break; }
+      const step = steps[idx];
+      const kind = result.plan?.kind ?? classifyTask(task);
+      const risk = result.review?.risk ?? "unknown";
+      if (step.when && !evalWhen(step.when, kind, risk)) {
+        emit(opts, result, "step_skipped", `when '${step.when}' is false`, step.name);
+        idx++; continue;
+      }
+      const phase = step.phase || PHASE_BY_ROLE[getAgent(step.uses.replace("agent.", "")).role] || step.name;
+      result.phaseHistory.push(phase);
+      emit(opts, result, "step_started", "", step.name, phase);
+      let outcome: StepOutcome;
+      try { outcome = await runStep(step); }
+      catch (e) { outcome = { ok: false, error: (e as Error).message, outputTail: "" }; }
+      attempts.push({ step: step.name, ok: outcome.ok, error: outcome.error, outputTail: outcome.outputTail });
+      if (outcome.error) lastFailureLine = outcome.error;
+      emit(opts, result, outcome.ok ? "step_finished" : "step_failed", outcome.error, step.name, phase);
+
+      // token accounting / budget
+      for (const s of sessions.values()) {
+        const u = s.usage();
+        const total = u.input + u.output;
+        if (total > result.tokensUsed) result.tokensUsed = total;
+      }
+      if (config.maxTokens > 0 && result.tokensUsed > config.maxTokens) {
+        await fail(`token budget exceeded (${result.tokensUsed} > ${config.maxTokens})`);
+        return result;
+      }
+
+      if (outcome.ok) { stallStreak = 0; idx++; continue; }
+
+      // failure handling
+      const sig = `${step.name}:${outcome.error}`;
+      stallStreak = sig === lastErr ? stallStreak + 1 : 0;
+      lastErr = sig;
+      if (config.stallGateAfter > 0 && stallStreak >= config.stallGateAfter) {
+        result.warnings.push(`stall gate at step '${step.name}' after ${stallStreak} identical failures`);
+        if (opts.approve && !config.skipApprovals) {
+          const ok = await opts.approve(result.runId, step.name);
+          if (!ok) { await fail(`stall gate denied at step '${step.name}': ${outcome.error}`); return result; }
+          stallStreak = 0;
+        } else { await fail(`stall gate: ${outcome.error}`); return result; }
+      }
+      if (step.onFail === "retry_step") {
+        const maxIter = step.retry ?? config.maxIterations;
+        if (result.iterations >= maxIter) { await fail(`retry budget exhausted at step '${step.name}': ${outcome.error}`); return result; }
+        result.iterations++;
+        const fromName = step.retryFrom || step.name;
+        const target = steps.findIndex((s) => s.name === fromName || s.phase === fromName);
+        idx = target >= 0 ? target : idx;
+        emit(opts, result, "retry", `iteration ${result.iterations}`, step.name, phase);
+        continue;
+      }
+      await fail(`step '${step.name}' failed: ${outcome.error}`);
+      return result;
+    }
+    if (aborted) { await fail("cancelled"); return result; }
+
+    for (const s of sessions.values()) { try { s.dispose(); } catch { /* ignore */ } }
+    sessions.clear();
+
+    // --- done_when ---
+    const dw = pipeline.doneWhen;
+    const missing: string[] = [];
+    if (dw.plan && !result.plan) missing.push("plan");
+    if (dw.testsPassed && !(result.testReport?.passed)) missing.push("tests_passed");
+    if (dw.approved && !result.review?.approved) missing.push("approved");
+    if (dw.committed && !result.integration.committed) missing.push("committed");
+    if (missing.length) {
+      await fail(`done criteria unmet: ${missing.join(", ")}`);
+      return result;
+    }
+    result.outcome = "DONE";
+    result.phase = "done";
+    result.finishedAt = new Date().toISOString();
+    emit(opts, result, "run_finished", "DONE");
+    return result;
+  } catch (e) {
+    if (e instanceof WorkspaceBusyError) throw e;
+    await fail((e as Error).message);
+    return result;
+  } finally {
+    for (const s of allSessions) { try { s.dispose(); } catch { /* ignore */ } }
+    busyWorkspaces.delete(ws);
+    if (worktreePath) {
+      try { git.worktreeRemove(ws, worktreePath); } catch { /* branch remains */ }
+    }
+  }
+}
+
+export { runArgv };
