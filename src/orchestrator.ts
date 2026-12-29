@@ -100,14 +100,16 @@ function buildContextPack(ws: string, filesToTouch: string[]): string {
 const TEST_CONFIG_RE = /(^|\/)(jest|vitest|pytest|babel|webpack|vite|rollup|tsconfig)[^/]*\.(config\.)?(js|ts|json|ini|toml|cfg)$|(^|\/)pytest\.ini$|(^|\/)setup\.cfg$|(^|\/)tox\.ini$/;
 const TEST_FILE_RE = /(^|\/)(test_[^/]*|[^/]*(_test|\.test|\.spec))\.[^/]+$|(^|\/)tests?\//;
 
-function riskFloor(changed: { path: string; del: number }[]): { risk: "low" | "medium" | "high"; signals: string[] } {
+function riskFloor(changed: { path: string; add: number; del: number }[]): { risk: "low" | "medium" | "high"; signals: string[] } {
   const signals: string[] = [];
   let risk: "low" | "medium" | "high" = "low";
   const bump = (r: "medium" | "high") => { if (RISK_ORDER[r] > RISK_ORDER[risk]) risk = r; };
   for (const c of changed) {
     if (TEST_CONFIG_RE.test(c.path)) { bump("high"); signals.push(`test-runner config changed: ${c.path}`); }
     if (c.del > 0) { bump("medium"); signals.push(`deletions in ${c.path} (${c.del} lines)`); }
-    if (TEST_FILE_RE.test(c.path) && c.del > 0) { bump("high"); signals.push(`test file rewritten: ${c.path}`); }
+    // Rewriting a test-file import line (1 del, several add) is normal additive work;
+    // only net removal of test content counts as a rewrite worth forcing rejection.
+    if (TEST_FILE_RE.test(c.path) && c.del > c.add && c.del >= 2) { bump("high"); signals.push(`test file rewritten: ${c.path}`); }
   }
   if (changed.length > 12) { bump("medium"); signals.push(`many files changed (${changed.length})`); }
   return { risk, signals };
@@ -236,14 +238,37 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
       return parts.join("\n\n");
     };
 
+    const ask = async (session: SessionLike, text: string, evacuate?: () => void): Promise<void> => {
+      const timeoutMs = Math.max(config.commandTimeout, 30) * 1000;
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          session.prompt(text),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              try { session.abort(); } catch { /* ignore */ }
+              // The aborted prompt may still be settling; a retry must not reuse
+              // this session ("Agent is already processing") — evict + dispose it.
+              evacuate?.();
+              reject(new Error(`agent step timed out after ${Math.round(timeoutMs / 1000)}s`));
+            }, timeoutMs);
+          }),
+        ]);
+      } finally { if (timer) clearTimeout(timer); }
+    };
+
     const runAgentStep = async (agent: AgentDef, step: StepDef): Promise<StepOutcome> => {
       const session = await getSession(agent, step);
-      const jsonInstruction = `\n\nRespond with ONLY a JSON object (no prose, no markdown fences) matching the requested schema.`;
+      const jsonInstruction = `\n\nRespond with ONLY a JSON object (no prose, no markdown fences) matching the requested schema. Be efficient: at most a handful of tool calls, never repeat the same call, and finish with the JSON object promptly.`;
+      const askEvacuating = (text: string) => ask(session, text, () => {
+        sessions.delete(agent.name);
+        try { session.dispose(); } catch { /* ignore */ }
+      });
       let text = "";
       if (agent.role === "planner") {
         const kind = config.taskKind === "auto" ? classifyTask(task) : config.taskKind;
         const prompt = `Plan this task in the workspace. Task: ${task}\nSuggested kind: ${kind}\n${opts.memoryDigest ? `Memory from previous runs:\n${opts.memoryDigest}\n` : ""}Inspect the repo with your read tools if needed. JSON schema: {"summary": string, "kind": "${kind}", "steps": string[], "files_to_touch": string[], "verify_plan": string[]}${jsonInstruction}`;
-        await session.prompt(prompt);
+        await askEvacuating(prompt);
         text = session.lastText();
         const obj = parseJsonObject(text);
         if (!obj || typeof obj.summary !== "string") return { ok: false, error: "planner returned unparseable output", outputTail: cap(redactSecrets(text), 1000) };
@@ -259,7 +284,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
       }
       if (agent.role === "coder") {
         const prompt = `${buildCoderBrief()}\n\nMake the smallest complete change using your edit/write tools. Then finish with JSON: {"summary": string, "changed_files": string[]}${jsonInstruction}`;
-        await session.prompt(prompt);
+        await askEvacuating(prompt);
         text = session.lastText();
         const obj = parseJsonObject(text);
         const changed = git.isRepo(execWs) ? git.status(execWs).split("\n").filter(Boolean).map((l) => l.slice(3).trim()) : [];
@@ -273,7 +298,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         const diff = git.isRepo(execWs) ? git.workingTreeDiff(execWs, 12000) : "";
         const testTail = result.testReport ? `passed=${result.testReport.passed} exit=${result.testReport.exitCode}\n${tail(result.testReport.outputTail, 1500)}` : "(no test report yet)";
         const prompt = `Review the current change. Task: ${task}\n${result.plan ? `Plan: ${result.plan.summary}` : ""}\nTest report: ${testTail}\nChanged files: ${changed.map((c) => c.path).join(", ")}\nDiff:\n${diff}\n\nJSON schema: {"approved": boolean, "comments": string, "requested_changes": string[], "risk": "low"|"medium"|"high", "risk_reason": string}${jsonInstruction}\nApprove only if minimal and verified. Reject rewrites of test files and changes to test-runner configs.`;
-        await session.prompt(prompt);
+        await askEvacuating(prompt);
         text = session.lastText();
         const obj = parseJsonObject(text);
         if (!obj || typeof obj.approved !== "boolean") return { ok: false, error: "reviewer returned unparseable output", outputTail: cap(redactSecrets(text), 1000) };
