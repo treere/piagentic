@@ -426,7 +426,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
       const phase = step.phase || PHASE_BY_ROLE[getAgent(step.uses.replace("agent.", "")).role] || step.name;
       result.phaseHistory.push(phase);
       const stepAgentName = step.uses.startsWith("agent.") ? step.uses.slice("agent.".length) : null;
-      const usageBefore = stepAgentName && sessions.get(stepAgentName) ? sessions.get(stepAgentName)!.usage() : null;
+      const usageBefore = stepAgentName && sessions.get(stepAgentName) ? sessions.get(stepAgentName)!.usage() : { input: 0, output: 0 };
       const stepStartedAt = Date.now();
       emit(opts, result, "step_started", "", step.name, phase,
         step.argv.length ? { argv: step.argv, step_kind: step.uses } : { step_kind: step.uses });
@@ -440,7 +440,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         ok: outcome.ok,
         step_kind: step.uses,
         duration_ms: Date.now() - stepStartedAt,
-        ...(stepAgentName && usageBefore && usageAfter ? {
+        ...(stepAgentName && usageAfter ? {
           model: sessions.get(stepAgentName)?.modelLabel ?? getAgent(stepAgentName).model ?? config.model ?? "unknown",
           tokens_in: Math.max(0, usageAfter.input - usageBefore.input),
           tokens_out: Math.max(0, usageAfter.output - usageBefore.output),
@@ -448,11 +448,12 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
       });
 
       // token accounting / budget
+      let totalTokens = 0;
       for (const s of sessions.values()) {
         const u = s.usage();
-        const total = u.input + u.output;
-        if (total > result.tokensUsed) result.tokensUsed = total;
+        totalTokens += u.input + u.output;
       }
+      result.tokensUsed = Math.max(result.tokensUsed, totalTokens);
       if (config.maxTokens > 0 && result.tokensUsed > config.maxTokens) {
         await fail(`token budget exceeded (${result.tokensUsed} > ${config.maxTokens})`);
         return result;
