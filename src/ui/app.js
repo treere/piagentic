@@ -1,20 +1,20 @@
-/* dev-swarm dashboard. Vanilla JS, no dependencies. API: GET /runs, /runs/:id, /runs/:id/events, /runs/:id/diff, POST /runs, /runs/:id/retry, DELETE /runs/:id. */
+/* piagentic dashboard. Vanilla JS, no dependencies. API: GET /runs, /runs/:id, /runs/:id/events, /runs/:id/diff, POST /runs, /runs/:id/retry, DELETE /runs/:id. */
 const $ = (s) => document.querySelector(s);
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
-const KINDS = ["submitted", "phase", "step", "step_started", "step_skipped", "tool_repeat", "classified", "risk_assessed", "memory_recalled", "budget_warning", "tool_call", "tool_result", "progress", "queue_paused", "queue_resumed", "approval_requested", "approval_granted", "approval_rejected", "approval_timeout", "cleanup", "cleanup_failed", "worktree_cleanup_failed", "retry", "failed", "done", "cancelled", "interrupted", "result"];
+const esc = (s) => String(typeof s === "object" && s !== null ? JSON.stringify(s).slice(0, 500) : s ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const KINDS = ["run_started", "run_finished", "step", "step_started", "step_skipped", "step_finished", "step_failed", "agent_event", "coder_changed", "submitted", "phase", "tool_repeat", "classified", "risk_assessed", "memory_recalled", "budget_warning", "tool_call", "tool_result", "progress", "approval_requested", "approval_granted", "approval_rejected", "approval_auto", "queue_paused", "queue_resumed", "retry", "done", "failed", "cancelled", "interrupted", "result"];
 // Optional API token (password-protected LAN deploys): ?token=... on first
 // load is stored once; APIs send it as a header, EventSource as a query.
 const swarmToken = (() => {
   const q = new URLSearchParams(location.search).get("token");
-  if (q) localStorage.setItem("swarm-token", q);
-  return localStorage.getItem("swarm-token") || "";
+  if (q) localStorage.setItem("piagentic-token", q);
+  return localStorage.getItem("piagentic-token") || localStorage.getItem("swarm-token") || "";
 })();
 const withToken = (u) => swarmToken ? u + (u.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(swarmToken) : u;
 
 const state = {
   runId: null, tab: "overview", q: "", status: "ALL",
   events: {}, diffs: {}, source: null, poller: null, timeTimer: null,
-  autoscroll: true, kindFilter: "ALL", theme: localStorage.getItem("swarm-theme") || "",
+  autoscroll: true, kindFilter: "ALL", theme: (localStorage.getItem("piagentic-theme") || localStorage.getItem("swarm-theme")) || "",
   submitProject: null, project: null,
 };
 
@@ -31,7 +31,7 @@ async function api(path, opts) {
   let res;
   try {
     const o = { ...(opts || {}) };
-    if (swarmToken) o.headers = { ...(o.headers || {}), "X-DevSwarm-Token": swarmToken };
+    if (swarmToken) o.headers = { ...(o.headers || {}), "X-Piagentic-Token": swarmToken };
     res = await fetch(path, o);
   } catch (e) {
     setConn(false);
@@ -87,7 +87,7 @@ function applyTheme() {
 }
 $("#themeBtn").onclick = () => {
   state.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-  localStorage.setItem("swarm-theme", state.theme);
+  localStorage.setItem("piagentic-theme", state.theme);
   applyTheme();
 };
 applyTheme();
@@ -574,7 +574,7 @@ async function downloadExport(runId) {
     const blob = new Blob([JSON.stringify({ run, events: evs }, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `dev-swarm-${runId}.json`;
+    a.download = `piagentic-${runId}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   } catch (e) { toast(`export failed: ${e.message}`, true); }
@@ -584,7 +584,11 @@ function paintEvents(runId) {
   const box = $("#events");
   if (!box) return;
   const evs = (state.events[runId] || []).filter((e) => state.kindFilter === "ALL" || e.kind === state.kindFilter).slice(-500);
-  box.textContent = evs.map((e) => `[${e.kind}] ${typeof e.data === "string" ? e.data : JSON.stringify(e.data)}`).join("\n");
+  box.textContent = evs.map((e) => {
+    const d = e.data && typeof e.data === "object" ? e.data : {};
+    const parts = [d.step, d.phase, d.message || (typeof e.data === "string" ? e.data : "")].filter(Boolean);
+    return `[${e.kind}] ${parts.length ? parts.join(" · ") : (JSON.stringify(e.data) || "").slice(0, 200)}`;
+  }).join("\n");
   if (state.autoscroll) box.scrollTop = box.scrollHeight;
 }
 

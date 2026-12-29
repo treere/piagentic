@@ -9,7 +9,7 @@
     "piagentic-mcp": "./dist/mcp-server.js"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && cp -r src/ui dist/ui && cp src/default_pipeline.toml dist/default_pipeline.toml",
+    "build": "tsc -p tsconfig.json && rm -rf dist/ui && cp -r src/ui dist/ui && cp src/default_pipeline.toml dist/default_pipeline.toml",
     "dev": "tsx src/cli.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.test.json"
