@@ -36,4 +36,4 @@
 ## 8. Verification
 - [x] Unit/e2e tests with fake Pi sessions (retry loop, done_when, incomplete verification)
 - [x] Typecheck + build + service smoke (health/projects/dashboard)
-- [ ] Live eval smoke against a real model (opt-in, requires Pi credentials) — run manually with `piagentic run` on a scratch repo
+- [x] Live eval smoke against a real model — `opencode-go/iceman-contributor-free` on a scratch JS repo (add `multiply` + test): DONE after fixes for sqlite parent dir, session timeout/eviction, reviewer test-rewrite floor
