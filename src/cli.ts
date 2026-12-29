@@ -31,7 +31,7 @@ const has = (a: Args, k: string) => a.opt.get(k) === true;
 
 function tokenHeaders(): Record<string, string> {
   const t = process.env.DEV_SWARM_TOKEN;
-  return t ? { "x-devswarm-token": t } : {};
+  return t ? { "x-piagentic-token": t } : {};
 }
 async function fetchJson(url: string, init?: RequestInit): Promise<{ status: number; body: unknown }> {
   const res = await fetch(url, { ...init, headers: { "content-type": "application/json", ...tokenHeaders(), ...(init?.headers as Record<string, string> | undefined) } });

@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_RUN_CONFIG, type RunConfig } from "./models.js";
-import { resolvePipeline } from "./config.js";
+import { resolvePipeline, listNamedPipelines } from "./config.js";
 import { Executor } from "./executor.js";
 import { RunStore, type RunRecord, type StoredRequest } from "./store.js";
 import * as git from "./git.js";
@@ -52,7 +52,7 @@ export function discoverProjects(root: string, depth = 2): string[] {
 }
 
 interface SubmitBody {
-  task?: string; dir?: string; workspace?: string;
+  task?: string; dir?: string; workspace?: string; workspace_dir?: string;
   config?: Partial<RunConfig> & Record<string, unknown>;
   max_iterations?: number; max_tokens?: number; allow_push?: boolean; open_pr?: boolean;
   worktree?: boolean; model?: string | null; base_branch?: string; pipeline_name?: string;
@@ -87,13 +87,23 @@ function toRunConfig(body: SubmitBody): RunConfig {
 
 function summarize(rec: RunRecord) {
   const r = rec.result;
+  const cfg = rec.request?.config;
   return {
     run_id: r.runId, id: r.runId, task: r.task, workspace: r.workspaceDir, workspace_dir: r.workspaceDir,
-    outcome: r.outcome, phase: r.phase, status: rec.status, iterations: r.iterations,
-   phase_history: r.phaseHistory, plan: r.plan, test_report: r.testReport, review: r.review,
+    // Dashboard contract: queued/running runs report those as the outcome.
+    outcome: rec.status === "queued" ? "QUEUED" : rec.status === "running" ? "RUNNING" : r.outcome,
+    phase: r.phase, status: rec.status, iterations: r.iterations,
+    phase_history: r.phaseHistory, plan: r.plan, test_report: r.testReport, review: r.review,
     integration: r.integration, error: r.error, warnings: r.warnings,
     pipeline_source: r.pipelineSource, started_at: r.startedAt, finished_at: r.finishedAt,
+    created_at: r.startedAt,
     tokens_used: r.tokensUsed, project_id: projectIdForPath(r.workspaceDir),
+    ...(cfg ? {
+      max_iterations: cfg.maxIterations, max_tokens: cfg.maxTokens, model: cfg.model,
+      task_kind: cfg.taskKind, allow_push: cfg.allowPush, open_pr: cfg.openPr,
+      worktree: cfg.worktree, skip_approvals: cfg.skipApprovals,
+      pipeline_name: cfg.pipelineName, base_branch: cfg.baseBranch,
+    } : {}),
   };
 }
 
@@ -112,9 +122,35 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
 
   const authorized = (req: IncomingMessage, url: URL): boolean => {
     if (!opts.token) return true;
-    const header = req.headers["x-devswarm-token"];
+    const header = req.headers["x-piagentic-token"] ?? req.headers["x-devswarm-token"];
     return header === opts.token || url.searchParams.get("token") === opts.token;
   };
+
+  const currentStepFor = (id: string): string | null => {
+    let cur: string | null = null;
+    for (const { event } of store.listEvents(id, 0, 1000)) {
+      if (event.kind === "step_started") cur = typeof event.step === "string" && event.step ? event.step : typeof event.data?.step === "string" ? event.data.step : null;
+      else if (event.kind === "step" || event.kind === "step_skipped" || event.kind === "step_finished" || event.kind === "step_failed") cur = null;
+    }
+    return cur;
+  };
+  const queuePositions = (): Map<string, number> => {
+    const out = new Map<string, number>();
+    const counters = new Map<string, number>();
+    for (const rec of executor.queueSnapshot()) {
+      const ws = rec.result.workspaceDir;
+      const n = (counters.get(ws) ?? 0) + 1;
+      counters.set(ws, n);
+      out.set(rec.result.runId, n);
+    }
+    return out;
+  };
+  const enrich = (rec: RunRecord, qpos?: Map<string, number>) => ({
+    ...summarize(rec),
+    current_step: rec.status === "running" ? currentStepFor(rec.result.runId) : null,
+    awaiting_approval: executor.pendingApproval(rec.result.runId),
+    queue_position: qpos?.get(rec.result.runId) ?? null,
+  });
 
   const sendJson = (res: ServerResponse, code: number, body: unknown) => {
     res.writeHead(code, { "content-type": "application/json" });
@@ -155,7 +191,7 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
 
       if (req.method === "POST" && path === "/runs") {
         const body = (await readBody(req)) as SubmitBody;
-        const ws = body.dir ?? body.workspace;
+        const ws = body.dir ?? body.workspace ?? body.workspace_dir;
         if (!body.task || !ws) return sendJson(res, 422, { error: "task and dir/workspace are required" });
         const absWs = resolve(ws);
         if (!existsSync(absWs)) return sendJson(res, 422, { error: `workspace not found: ${absWs}` });
@@ -181,28 +217,55 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
 
       if (req.method === "GET" && path === "/runs") {
         const wsFilter = url.searchParams.get("workspace") ?? undefined;
-        return sendJson(res, 200, store.listRuns(wsFilter).map(summarize));
+        const qpos = queuePositions();
+        return sendJson(res, 200, store.listRuns(wsFilter).map((r) => enrich(r, qpos)));
       }
 
       if (req.method === "GET" && path === "/runs/events") {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
         const wsFilter = url.searchParams.get("workspace") ?? undefined;
-        const send = () => { res.write(`data: ${JSON.stringify(store.listRuns(wsFilter).map(summarize))}\n\n`); };
-        send();
-        const timer = setInterval(send, 1000);
+        let version = 0;
+        let lastJson = "";
+        const send = (force = false) => {
+          const qpos = queuePositions();
+          const runs = store.listRuns(wsFilter).map((r) => enrich(r, qpos));
+          const key = JSON.stringify(runs);
+          if (!force && key === lastJson) return;
+          lastJson = key;
+          res.write(`data: ${JSON.stringify({ version, runs })}\n\n`);
+          version++;
+        };
+        send(true);
+        const timer = setInterval(() => send(), 1000);
         req.on("close", () => clearInterval(timer));
         return;
       }
 
       if (req.method === "GET" && path === "/queue") {
-        return sendJson(res, 200, executor.queueSnapshot().map(summarize));
+        const counters = new Map<string, number>();
+        const queue = executor.queueSnapshot().map((rec) => {
+          const ws = rec.result.workspaceDir;
+          const pos = (counters.get(ws) ?? 0) + 1;
+          counters.set(ws, pos);
+          return {
+            run_id: rec.result.runId, task: rec.result.task, workspace: ws,
+            position_in_workspace: pos, enqueued_at: rec.result.startedAt,
+            paused: store.isQueuePaused(ws),
+          };
+        });
+        const pausedWorkspaces = [...new Set(executor.queueSnapshot().filter((r) => store.isQueuePaused(r.result.workspaceDir)).map((r) => r.result.workspaceDir))];
+        return sendJson(res, 200, { queue, paused_workspaces: pausedWorkspaces });
       }
       if (req.method === "POST" && path === "/queue/resume") {
-        const body = await readBody(req);
+        const body = await readBody(req).catch(() => ({} as Record<string, unknown>));
         const ws = String(body.workspace ?? body.dir ?? "");
-        if (!ws) return sendJson(res, 422, { error: "workspace required" });
-        executor.resumeQueue(resolve(ws));
-        return sendJson(res, 200, { ok: true });
+        if (ws) {
+          executor.resumeQueue(resolve(ws));
+          return sendJson(res, 200, { ok: true, resumed: 1 });
+        }
+        const paused = [...new Set(executor.queueSnapshot().filter((r) => store.isQueuePaused(r.result.workspaceDir)).map((r) => r.result.workspaceDir))];
+        for (const w of paused) executor.resumeQueue(w);
+        return sendJson(res, 200, { ok: true, resumed: paused.length });
       }
 
       if (req.method === "GET" && path === "/projects") {
@@ -210,9 +273,31 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
         for (const r of store.listRuns(undefined, 10000)) seen.set(projectIdForPath(r.result.workspaceDir), r.result.workspaceDir);
         for (const root of opts.allowedRoots) for (const p of discoverProjects(root)) seen.set(projectIdForPath(p), p);
         const projects = [...seen.entries()].map(([id, p]) => {
-          const runs = store.listRuns(p, 50).map(summarize);
-          return { id, path: p, name: p.split("/").pop(), runs, run_count: runs.length, last_activity: runs[0]?.started_at ?? null };
-        }).sort((a, b) => String(b.last_activity ?? "").localeCompare(String(a.last_activity ?? "")));
+          const recs = store.listRuns(p, 10000);
+          const last = recs[0]?.result;
+          let cfgInfo: { has_config: boolean; config_source: string; worktree_supported: boolean; worktree_default: boolean; base_branch: string; pipelines: string[] } =
+            { has_config: false, config_source: "default", worktree_supported: true, worktree_default: false, base_branch: "", pipelines: [] };
+          try {
+            const pipeline = resolvePipeline(p, opts.configPath);
+            cfgInfo = {
+              has_config: pipeline.source !== "default",
+              config_source: pipeline.source,
+              worktree_supported: pipeline.project.worktreeSupported,
+              worktree_default: pipeline.project.worktreeDefault,
+              base_branch: pipeline.project.baseBranch,
+              pipelines: listNamedPipelines(p),
+            };
+          } catch { /* keep defaults */ }
+          return {
+            id, path: p, name: p.split("/").pop(),
+            active: recs.some((r) => r.status === "running" || r.status === "queued"),
+            last_outcome: last ? (recs[0].status === "queued" ? "QUEUED" : recs[0].status === "running" ? "RUNNING" : last.outcome) : null,
+            missing: !existsSync(p),
+            runs: recs.length, run_count: recs.length,
+            last_at: last?.startedAt ?? null, last_activity: last?.startedAt ?? null,
+            ...cfgInfo,
+          };
+        }).sort((a, b) => String(b.last_at ?? "").localeCompare(String(a.last_at ?? "")));
         return sendJson(res, 200, projects);
       }
 
@@ -224,26 +309,56 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
         if (path.endsWith("/config")) {
           let cfgInfo: unknown = null;
           try {
-            const pipeline = resolvePipeline(p, opts.configPath);
-            const components: string[] = [];
+            const pipelineName = url.searchParams.get("pipeline_name") || undefined;
+            const pipeline = resolvePipeline(p, opts.configPath, pipelineName || undefined);
+            const files: { path: string; content: string }[] = [];
+            const addFile = (fp: string) => {
+              try { files.push({ path: fp.slice(p.length + 1), content: readFileSync(fp, "utf8").slice(0, 8000) }); } catch { /* ignore */ }
+            };
             const devDir = join(p, ".devswarm");
             if (existsSync(devDir)) {
-              const walk = (d: string) => { for (const e of readdirSync(d)) { const fp = join(d, e); if (statSync(fp).isDirectory()) walk(fp); else components.push(fp.slice(p.length + 1)); } };
+              const walk = (d: string) => { for (const e of readdirSync(d)) { const fp = join(d, e); if (statSync(fp).isDirectory()) walk(fp); else addFile(fp); } };
               walk(devDir);
-            }
+            } else if (existsSync(join(p, "devswarm.toml"))) addFile(join(p, "devswarm.toml"));
+            const pr = pipeline.project;
             cfgInfo = {
               source: pipeline.source,
-              agents: pipeline.agents.map((a) => ({ name: a.name, role: a.role, model: a.model })),
-              steps: pipeline.steps.map((s) => ({ name: s.name, uses: s.uses, argv: s.argv, verify: s.verify })),
-              project: pipeline.project,
-              mcp_servers: Object.keys(pipeline.mcpServers),
-              components,
+              warnings: pipeline.warnings,
+              config: {
+                agents: pipeline.agents.map((a) => ({ name: a.name, role: a.role, model: a.model, tools: a.tools })),
+                steps: pipeline.steps.map((s) => ({
+                  name: s.name, uses: s.uses, argv: s.argv, verify: s.verify,
+                  gate: s.uses === "approval", when: s.when || undefined,
+                })),
+                done_when: {
+                  plan: pipeline.doneWhen.plan, tests_passed: pipeline.doneWhen.testsPassed,
+                  approved: pipeline.doneWhen.approved, committed: pipeline.doneWhen.committed,
+                },
+                project: {
+                  worktree_supported: pr.worktreeSupported, worktree_default: pr.worktreeDefault,
+                  commit_to_base: pr.commitToBase, cleanup_on_failure: pr.cleanupOnFailure,
+                  pause_queue_on_failure: pr.pauseQueueOnFailure, on_failure: pr.onFailure,
+                  base_branch: pr.baseBranch, auto_merge_below: pr.autoMergeBelow,
+                  coder_check: pr.coderCheck, coder_write_tools: pr.coderWriteTools,
+                  reasoning_effort: pr.reasoningEffort,
+                },
+                mcp_servers: Object.keys(pipeline.mcpServers),
+              },
+              files,
+              components: files.map((f) => f.path),
             };
-          } catch (e) { cfgInfo = { error: (e as Error).message }; }
+          } catch (e) { cfgInfo = { error: (e as Error).message, config: {}, files: [], warnings: [] }; }
           return sendJson(res, 200, cfgInfo);
         }
         if (path.includes("/memory")) {
-          if (req.method === "GET") return sendJson(res, 200, store.listMemory(p));
+          if (req.method === "GET") {
+            const entries = store.listMemory(p).map((e) => ({
+              id: e.id, content: e.content,
+              tags: e.tags ? e.tags.split(",").filter(Boolean) : [],
+              created_at: e.ts, workspace: e.workspace, run_id: e.runId,
+            }));
+            return sendJson(res, 200, { entries });
+          }
           const entryId = decodeURIComponent(projectMatch[3] ?? "");
           if (req.method === "DELETE") {
             const ok = entryId ? store.deleteMemory(entryId) : false;
@@ -261,7 +376,7 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
         const action = runMatch[2];
         const rec = store.getRun(id);
         if (!rec) return sendJson(res, 404, { error: "run not found" });
-        if (req.method === "GET" && !action) return sendJson(res, 200, { ...summarize(rec), events: store.listEvents(id, 0, 1000).map((x) => x.event) });
+        if (req.method === "GET" && !action) return sendJson(res, 200, { ...enrich(rec, queuePositions()), events: store.listEvents(id, 0, 1000).map((x) => x.event) });
         if (req.method === "DELETE" && !action) {
           if (!terminal.has(rec.status) && (executor.isActive(id) || rec.status === "queued")) {
             const ok = executor.cancel(id);
@@ -274,11 +389,11 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
           let after = 0;
           const tick = () => {
             const evs = store.listEvents(id, after, 500);
-            for (const { id: eid, event } of evs) { after = eid; res.write(`data: ${JSON.stringify(event)}\n\n`); }
+            for (const { id: eid, event } of evs) { after = eid; res.write(`id: ${eid}\ndata: ${JSON.stringify(event)}\n\n`); }
             const cur = store.getRun(id);
             if (cur && terminal.has(cur.status) && !executor.isActive(id)) {
               const rest = store.listEvents(id, after, 500);
-              for (const { id: eid, event } of rest) res.write(`data: ${JSON.stringify(event)}\n\n`);
+              for (const { id: eid, event } of rest) res.write(`id: ${eid}\ndata: ${JSON.stringify(event)}\n\n`);
               res.end(); return;
             }
           };
@@ -292,11 +407,17 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
           if (!git.isRepo(ws)) return sendJson(res, 409, { error: "not a git repo" });
           const branch = rec.result.integration.branch;
           const base = rec.result.integration.baseCommit || "HEAD";
-          if (branch && branch !== git.currentBranch(ws) && git.branchExists(ws, branch)) {
+          const parseNumstat = (out: string) => out.trim().split("\n").filter(Boolean).map((l) => {
+            const [a, d, p] = l.split("\t");
+            return { path: p, additions: a === "-" ? 0 : parseInt(a, 10) || 0, deletions: d === "-" ? 0 : parseInt(d, 10) || 0 };
+          });
+          if (branch && git.branchExists(ws, branch)) {
             const d = git.branchDiff(ws, branch, base);
-            return sendJson(res, 200, { stat: d.stat, patch: d.patch, truncated: d.truncated });
+            const files = parseNumstat(git.git(ws, ["diff", "--numstat", `${base}...${branch}`]).stdout);
+            return sendJson(res, 200, { files, base, diff: d.patch, stat: d.stat, truncated: d.truncated });
           }
-          return sendJson(res, 200, { stat: git.diffStat(ws), patch: git.workingTreeDiff(ws, 100000), truncated: false });
+          const files = parseNumstat(git.git(ws, ["diff", "--numstat", "HEAD"]).stdout);
+          return sendJson(res, 200, { files, base: "HEAD", diff: git.workingTreeDiff(ws, 100000), truncated: false });
         }
         if (req.method === "POST" && action === "retry") {
           const nr = executor.retry(id);
@@ -305,7 +426,8 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
         }
         if (req.method === "POST" && action === "approve") {
           const body = await readBody(req);
-          const ok = executor.approve(id, body.approved !== false);
+          const decision = body.decision === "reject" || body.approved === false ? false : true;
+          const ok = executor.approve(id, decision);
           return sendJson(res, ok ? 200 : 409, { ok });
         }
         if (req.method === "POST" && action === "promote") {
@@ -313,9 +435,25 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
           return sendJson(res, ok ? 200 : 409, { ok });
         }
         if (req.method === "PATCH" && !action) {
-          const body = (await readBody(req)) as unknown as Partial<StoredRequest>;
-          const updated = executor.updateQueued(id, body);
-          return updated ? sendJson(res, 200, summarize(updated)) : sendJson(res, 409, { error: "run is not queued" });
+          const body = (await readBody(req)) as unknown as Record<string, unknown>;
+          const cfg = (body.config ?? {}) as Record<string, unknown>;
+          const patch: { task?: string; config?: Partial<RunConfig> } = {
+            ...(typeof body.task === "string" ? { task: body.task } : {}),
+            config: {
+              ...(cfg as Partial<RunConfig>),
+              ...(body.max_iterations !== undefined ? { maxIterations: body.max_iterations as number } : {}),
+              ...(body.task_kind !== undefined ? { taskKind: body.task_kind as RunConfig["taskKind"] } : {}),
+              ...(body.model !== undefined ? { model: body.model as string | null } : {}),
+              ...(body.skip_approvals !== undefined ? { skipApprovals: body.skip_approvals as boolean } : {}),
+              ...(body.allow_push !== undefined ? { allowPush: body.allow_push as boolean } : {}),
+              ...(body.open_pr !== undefined ? { openPr: body.open_pr as boolean } : {}),
+              ...(body.worktree !== undefined ? { worktree: body.worktree as boolean } : {}),
+              ...(body.pipeline_name !== undefined ? { pipelineName: body.pipeline_name as string } : {}),
+              ...(body.base_branch !== undefined ? { baseBranch: body.base_branch as string } : {}),
+            } as Partial<RunConfig>,
+          };
+          const updated = executor.updateQueued(id, patch);
+          return updated ? sendJson(res, 200, enrich(updated, queuePositions())) : sendJson(res, 409, { error: "run is not queued" });
         }
       }
 

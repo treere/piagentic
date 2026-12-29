@@ -67,7 +67,7 @@ export class Executor {
     return false;
   }
 
-  updateQueued(runId: string, patch: Partial<StoredRequest>): RunRecord | null {
+  updateQueued(runId: string, patch: { task?: string; workspaceDir?: string; config?: Partial<RunConfig>; configPath?: string | null }): RunRecord | null {
     const rec = this.store.getRun(runId);
     if (!rec || rec.status !== "queued" || !rec.request) return null;
     rec.request = { ...rec.request, ...patch, config: { ...rec.request.config, ...(patch.config ?? {}) } };
@@ -96,11 +96,24 @@ export class Executor {
     return false;
   }
 
+  pendingApproval(runId: string): string | null {
+    const a = this.active.get(runId);
+    return a?.approveResolve ? a.approveStep : null;
+  }
+
   approve(runId: string, ok: boolean): boolean {
     const a = this.active.get(runId);
     if (!a?.approveResolve) return false;
+    const step = a.approveStep;
     a.approveResolve(ok);
     a.approveResolve = null;
+    const e: RunEvent = {
+      runId, ts: new Date().toISOString(),
+      kind: ok ? "approval_granted" : "approval_rejected",
+      step, message: ok ? "approved" : "rejected", data: { step, ok },
+    };
+    this.store.addEvent(e);
+    this.emit(e);
     return true;
   }
 

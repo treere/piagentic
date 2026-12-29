@@ -8,6 +8,7 @@ export interface SessionLike {
   usage(): { input: number; output: number };
   dispose(): void;
   abort(): void;
+  modelLabel?: string;
 }
 
 export interface SessionRequest {
@@ -160,11 +161,14 @@ export const piSessionFactory: SessionFactory = async (req) => {
   const session = result.session;
   if (req.onEvent) session.subscribe((e: unknown) => req.onEvent?.(e));
   const allMessages = () => (session.messages ?? session.state?.messages ?? []) as unknown[];
+  const sessionModel = (session as unknown as { model?: { provider?: string; id?: string } }).model;
+  const modelLabel = sessionModel ? `${sessionModel.provider ?? ""}/${sessionModel.id ?? ""}`.replace(/^\//, "") : undefined;
   return {
     prompt: (t: string) => session.prompt(t),
     lastText: () => extractLastText(allMessages()),
     usage: () => extractUsage(allMessages()),
     dispose: () => session.dispose(),
     abort: () => { void session.abort(); },
+    modelLabel: modelLabel || undefined,
   };
 };

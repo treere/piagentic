@@ -41,7 +41,13 @@ const PHASE_BY_ROLE: Record<string, string> = {
 };
 
 function emit(opts: RunOptions, result: RunResult, kind: string, message = "", step = "", phase = "", data?: Record<string, unknown>) {
-  opts.onEvent?.({ runId: result.runId, ts: new Date().toISOString(), kind, step, phase, message, data });
+  // Dashboard contract (agentic): every event carries a `data` object with
+  // step/phase/message flattened into it, plus kind-specific extras.
+  const flat: Record<string, unknown> = { ...(data ?? {}) };
+  if (step) flat.step = flat.step ?? step;
+  if (phase) flat.phase = flat.phase ?? phase;
+  if (message) flat.message = flat.message ?? message;
+  opts.onEvent?.({ runId: result.runId, ts: new Date().toISOString(), kind, step, phase, message, data: flat });
 }
 
 function parseJsonObject(text: string): Record<string, unknown> | null {
@@ -149,6 +155,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
       if (r.exit !== 0) result.warnings.push(`on_failure hook exited ${r.exit}`);
     }
     emit(opts, result, "run_finished", msg);
+    emit(opts, result, result.outcome === "CANCELLED" ? "cancelled" : "failed", msg);
   };
 
   try {
@@ -414,13 +421,27 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
       }
       const phase = step.phase || PHASE_BY_ROLE[getAgent(step.uses.replace("agent.", "")).role] || step.name;
       result.phaseHistory.push(phase);
-      emit(opts, result, "step_started", "", step.name, phase);
+      const stepAgentName = step.uses.startsWith("agent.") ? step.uses.slice("agent.".length) : null;
+      const usageBefore = stepAgentName && sessions.get(stepAgentName) ? sessions.get(stepAgentName)!.usage() : null;
+      const stepStartedAt = Date.now();
+      emit(opts, result, "step_started", "", step.name, phase,
+        step.argv.length ? { argv: step.argv, step_kind: step.uses } : { step_kind: step.uses });
       let outcome: StepOutcome;
       try { outcome = await runStep(step); }
       catch (e) { outcome = { ok: false, error: (e as Error).message, outputTail: "" }; }
       attempts.push({ step: step.name, ok: outcome.ok, error: outcome.error, outputTail: outcome.outputTail });
       if (outcome.error) lastFailureLine = outcome.error;
-      emit(opts, result, outcome.ok ? "step_finished" : "step_failed", outcome.error, step.name, phase);
+      const usageAfter = stepAgentName && sessions.get(stepAgentName) ? sessions.get(stepAgentName)!.usage() : null;
+      emit(opts, result, "step", outcome.error, step.name, phase, {
+        ok: outcome.ok,
+        step_kind: step.uses,
+        duration_ms: Date.now() - stepStartedAt,
+        ...(stepAgentName && usageBefore && usageAfter ? {
+          model: sessions.get(stepAgentName)?.modelLabel ?? getAgent(stepAgentName).model ?? config.model ?? "unknown",
+          tokens_in: Math.max(0, usageAfter.input - usageBefore.input),
+          tokens_out: Math.max(0, usageAfter.output - usageBefore.output),
+        } : {}),
+      });
 
       // token accounting / budget
       for (const s of sessions.values()) {
@@ -480,6 +501,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
     result.phase = "done";
     result.finishedAt = new Date().toISOString();
     emit(opts, result, "run_finished", "DONE");
+    emit(opts, result, "done", "DONE");
     return result;
   } catch (e) {
     if (e instanceof WorkspaceBusyError) throw e;
