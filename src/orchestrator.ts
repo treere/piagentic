@@ -222,7 +222,11 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         thinking: agent.reasoningEffort || pipeline.project.reasoningEffort || "",
         coderCheck: agent.role === "coder" ? pipeline.project.coderCheck : [],
         workspaceRoot: ws,
-        onEvent: (e) => emit(opts, result, "agent_event", "", step.name, "", { agent: agent.name, event: (e as { type?: string })?.type ?? "event" }),
+        onEvent: (e) => {
+          const type = (e as { type?: string })?.type ?? "event";
+          if (type === "message_update") return;
+          emit(opts, result, "agent_event", "", step.name, "", { agent: agent.name, event: type });
+        },
       });
       sessions.set(key, s);
       allSessions.push(s);

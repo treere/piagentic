@@ -28,6 +28,7 @@ export class RunStore {
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path) || ".", { recursive: true });
     this.db = new DatabaseSync(path);
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;");
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS runs (
         id TEXT PRIMARY KEY, workspace TEXT NOT NULL, task TEXT NOT NULL,
