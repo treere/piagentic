@@ -477,7 +477,8 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         if (result.iterations >= maxIter) { await fail(`retry budget exhausted at step '${step.name}': ${outcome.error}`); return result; }
         result.iterations++;
         const fromName = step.retryFrom || step.name;
-        const target = steps.findIndex((s) => s.name === fromName || s.phase === fromName);
+        const byName = steps.findIndex((s) => s.name === fromName);
+        const target = byName >= 0 ? byName : steps.findIndex((s) => s.phase === fromName);
         idx = target >= 0 ? target : idx;
         emit(opts, result, "retry", `iteration ${result.iterations}`, step.name, phase);
         continue;
