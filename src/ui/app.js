@@ -197,7 +197,17 @@ function paintRuns() {
   const q = state.q.toLowerCase();
   const rows = runsCache
     .filter((r) => (state.status === "ALL" || r.outcome === state.status))
-    .filter((r) => !q || r.task.toLowerCase().includes(q) || r.run_id.includes(q));
+    .filter((r) => !q || r.task.toLowerCase().includes(q) || r.run_id.includes(q))
+    .sort((a, b) => {
+      const aq = runStatus(a) === "QUEUED", bq = runStatus(b) === "QUEUED";
+      if (aq !== bq) return aq ? -1 : 1;
+      if (aq) {
+        const ap = a.queue_position ?? Number.MAX_SAFE_INTEGER, bp = b.queue_position ?? Number.MAX_SAFE_INTEGER;
+        if (ap !== bp) return ap - bp;
+        return String(a.created_at || "").localeCompare(String(b.created_at || ""));
+      }
+      return String(b.started_at || b.created_at || "").localeCompare(String(a.started_at || a.created_at || ""));
+    });
   const body = $("#runsBody");
   if (!body) return;
   refreshQueue();
