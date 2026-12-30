@@ -37,3 +37,4 @@
 - [x] Unit/e2e tests with fake Pi sessions (retry loop, done_when, incomplete verification)
 - [x] Typecheck + build + service smoke (health/projects/dashboard)
 - [x] Live eval smoke against a real model — `opencode-go/iceman-contributor-free` on a scratch JS repo (add `multiply` + test): DONE after fixes for sqlite parent dir, session timeout/eviction, reviewer test-rewrite floor
+- [x] Post-live fix series applied (WAL store, retry_from name-over-phase, explicit-kind `when` precedence + quoted literals, cross-session token accounting, UI queued-first sort) with regression tests (tests/store.test.ts, routing/token cases in tests/factory.test.ts) and delta specs (task-classification, usage-accounting)

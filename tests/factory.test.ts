@@ -100,6 +100,9 @@ describe("automatic software factory (fake Pi sessions)", () => {
       configPath: cfgPath, sessionFactory: factory,
     });
     expect(result.outcome).toBe("DONE");
+    // Token accounting regression: usage is summed across sessions
+    // (planner+coder+reviewer, 15 each), including each session's first call.
+    expect(result.tokensUsed).toBe(45);
     expect(result.plan?.summary).toBe("add hello");
     expect(result.iterations).toBeGreaterThanOrEqual(1); // reviewer rejected first attempt
     expect(state.coderCalls).toBeGreaterThanOrEqual(2);
@@ -122,5 +125,96 @@ describe("automatic software factory (fake Pi sessions)", () => {
     });
     expect(result.outcome).toBe("FAILED");
     expect(result.testReport?.incomplete).toBe(true);
+  }, 60000);
+});
+
+function fakeSession(fn: (text: string, call: number) => string): SessionLike {
+  let text = "";
+  let n = 0;
+  return {
+    async prompt(t: string) { n++; text = fn(t, n); },
+    lastText: () => text,
+    usage: () => ({ input: 0, output: 0 }),
+    dispose() {},
+    abort() {},
+  };
+}
+
+describe("routing regressions", () => {
+  it("explicit task_kind wins over planner/heuristic kind in `when` before plan", async () => {
+    const repo = makeRepo();
+    const pipeline = `
+[[steps]]
+name = "plan"
+uses = "agent.planner"
+phase = "plan"
+
+[[steps]]
+name = "mark"
+uses = "command"
+phase = "implement"
+argv = ["node", "--input-type=module", "-e", "import {writeFileSync} from 'node:fs'; writeFileSync('marker.txt','x')"]
+when = 'kind == "bugfix"'
+
+[done_when]
+plan = true
+tests_passed = false
+approved = false
+committed = false
+`;
+    const cfgPath = join(repo, "pipeline.toml");
+    writeFileSync(cfgPath, pipeline);
+    const factory: SessionFactory = async (req) => fakeSession(() =>
+      JSON.stringify({ summary: "p", kind: "bugfix", steps: [], files_to_touch: [], verify_plan: [] }));
+    // Task text heuristically classifies as bugfix and the planner says bugfix,
+    // but the operator forced "feature" (the `when` gate is evaluated pre-plan too).
+    const result = await runTaskEntry("Fix the crash", repo, { ...DEFAULT_RUN_CONFIG, taskKind: "feature" }, {
+      configPath: cfgPath, sessionFactory: factory,
+    });
+    expect(result.outcome).toBe("DONE");
+    expect(existsSync(join(repo, "marker.txt"))).toBe(false);
+  }, 60000);
+
+  it("retry_from prefers the exact step name over an earlier step with the same phase", async () => {
+    const repo = makeRepo();
+    const outsideLog = `${repo}-setup.log`; // outside the repo so git status stays clean
+    const pipeline = `
+[[steps]]
+name = "setup"
+uses = "command"
+phase = "implement"
+argv = ["node", "--input-type=module", "-e", "import {appendFileSync} from 'node:fs'; appendFileSync('${outsideLog}','x')"]
+
+[[steps]]
+name = "implement"
+uses = "agent.coder"
+phase = "implement"
+on_fail = "retry_step"
+retry_from = "implement"
+
+[done_when]
+plan = false
+tests_passed = false
+approved = false
+committed = false
+`;
+    const cfgPath = join(repo, "pipeline.toml");
+    writeFileSync(cfgPath, pipeline);
+    // Clean tree required: the fake coder's first call changes nothing, and
+    // the orchestrator treats "no git changes" as coder failure.
+    spawnSync("git", ["add", "-A"], { cwd: repo });
+    spawnSync("git", ["commit", "-m", "pipeline"], { cwd: repo });
+    const factory: SessionFactory = async (req) => fakeSession((_t, call) => {
+      if (call === 1) return "not json at all"; // coder fails: no changes, unparseable
+      writeFileSync(join(req.cwd, "hello.txt"), "hello\n");
+      return JSON.stringify({ summary: "ok", changed_files: ["hello.txt"] });
+    });
+    const result = await runTaskEntry("Add hello file", repo, { ...DEFAULT_RUN_CONFIG, maxIterations: 3 }, {
+      configPath: cfgPath, sessionFactory: factory,
+    });
+    expect(result.outcome).toBe("DONE");
+    expect(result.iterations).toBe(1);
+    // Retry must land back on "implement", not re-run the earlier same-phase "setup".
+    expect(readFileSync(outsideLog, "utf8")).toBe("x");
   }, 60000);
 });
