@@ -18,6 +18,8 @@ const state = {
   submitProject: null, project: null,
 };
 
+const runStatus = (r) => (r.status === "running" ? "RUNNING" : r.status === "queued" ? "QUEUED" : r.outcome);
+
 /* ---------- helpers ---------- */
 function toast(msg, bad) {
   const t = document.createElement("div");
