@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parsePipeline, defaultPipeline, resolvePipeline, evalWhen } from "../src/config.js";
+import { parsePipeline, defaultPipeline, resolvePipeline, evalWhen, validateWhen } from "../src/config.js";
 
 describe("pipeline config", () => {
   it("parses agents/steps/done_when/project from agentic TOML schema", () => {
@@ -66,6 +66,24 @@ base_branch = "main"
 
   it("rejects invalid TOML", () => {
     expect(() => parsePipeline("this is = = not toml [[[", "bad")).toThrow();
+  });
+
+  it("validates when expressions at load: unknown literals and malformed conditions are errors", () => {
+    const withWhen = (when: string) => () => parsePipeline(`
+[[steps]]
+name = "routed"
+uses = "command"
+argv = ["true"]
+when = '${when}'
+`, "test");
+    expect(withWhen('kind == "bugfix"')).not.toThrow();
+    expect(withWhen('kind == "bugffix"')).toThrow(/unknown kind 'bugffix'/);
+    expect(withWhen('risk == "severe"')).toThrow(/unknown risk 'severe'/);
+    expect(withWhen('risk == "unknown"')).not.toThrow();
+    expect(withWhen('kind === "bugfix"')).toThrow(/malformed when condition/);
+    expect(withWhen('kind < "feature"')).toThrow(/not supported for kind/);
+    expect(withWhen('kind == "bugfix" && risk < high')).not.toThrow();
+    expect(() => validateWhen('kind == "bugffix"')).toThrow(/bugffix/);
   });
 
   it("evaluates quoted when expressions against kind", () => {

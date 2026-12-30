@@ -134,6 +134,11 @@ export function parsePipeline(text: string, source: string, baseDir: string | nu
     if (str(record(s).on_fail) === "retry_step") steps[i].onFail = "retry_step";
   });
   for (const s of steps) if (!s.name) throw new Error(`step without name in ${source}`);
+  for (const s of steps) {
+    if (!s.when) continue;
+    try { validateWhen(s.when); }
+    catch (e) { throw new Error(`invalid when in step '${s.name}': ${(e as Error).message} (expression: '${s.when}')`); }
+  }
 
   const dw = record(raw.done_when);
   const doneWhen: DoneWhen = {
@@ -224,12 +229,34 @@ export function resolvePipeline(workspaceDir: string, explicitPath?: string | nu
   return cfg;
 }
 
+const WHEN_KIND_VALUES = ["bugfix", "feature", "refactor", "docs", "chore"];
+const WHEN_RISK_VALUES = ["low", "medium", "high", "unknown"];
+const WHEN_PART_RE = /^(kind|risk)\s*(==|!=|<=|>=|<|>)\s*["']?([a-z_]+)["']?$/;
+
+/** Validate a `when` expression at config load: malformed expressions, unknown
+ * kind/risk literals, and ordering operators on `kind` are load errors. */
+export function validateWhen(expr: string): void {
+  if (!expr.trim()) return;
+  for (const part of expr.split("&&")) {
+    const t = part.trim();
+    const m = t.match(WHEN_PART_RE);
+    if (!m) throw new Error(`malformed when condition '${t}'`);
+    const [, field, op, val] = m;
+    if (field === "kind") {
+      if (op !== "==" && op !== "!=") throw new Error(`operator '${op}' is not supported for kind (use == or !=)`);
+      if (!WHEN_KIND_VALUES.includes(val)) throw new Error(`unknown kind '${val}'`);
+    } else if (!WHEN_RISK_VALUES.includes(val)) {
+      throw new Error(`unknown risk '${val}'`);
+    }
+  }
+}
+
 /** Tiny `when` evaluator: supports `kind == x`, `risk < y`, combined with &&. Unknown exprs evaluate true. */
 export function evalWhen(expr: string, kind: string, risk: string): boolean {
   if (!expr.trim()) return true;
   const order: Record<string, number> = { low: 0, medium: 1, high: 2, unknown: -1 };
   return expr.split("&&").every((part) => {
-    const m = part.trim().match(/^(kind|risk)\s*(==|!=|<=|>=|<|>)\s*["']?([a-z_]+)["']?$/);
+    const m = part.trim().match(WHEN_PART_RE);
     if (!m) return true;
     const [, field, op, val] = m;
     const left = field === "kind" ? kind : risk;
