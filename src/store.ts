@@ -118,6 +118,29 @@ export class RunStore {
     const row = this.db.prepare("SELECT MAX(id) AS m FROM events WHERE run_id = ?").get(runId) as { m: number | null };
     return row?.m ?? 0;
   }
+  /** Per-step token usage rows (workspace, model, in/out) from `step` events that carry usage. */
+  stepTokenTotals(workspace?: string): { workspace: string; model: string; input: number; output: number }[] {
+    const rows = (workspace
+      ? this.db.prepare("SELECT e.payload AS payload, r.workspace AS workspace FROM events e JOIN runs r ON r.id = e.run_id WHERE e.kind = 'step' AND r.workspace = ?").all(workspace)
+      : this.db.prepare("SELECT e.payload AS payload, r.workspace AS workspace FROM events e JOIN runs r ON r.id = e.run_id WHERE e.kind = 'step'").all()) as { payload: string; workspace: string }[];
+    const out: { workspace: string; model: string; input: number; output: number }[] = [];
+    for (const row of rows) {
+      let data: Record<string, unknown> = {};
+      try {
+        const parsed = JSON.parse(row.payload) as { data?: Record<string, unknown> };
+        data = parsed.data ?? {};
+      } catch { continue; }
+      const tin = data.tokens_in;
+      if (typeof tin !== "number") continue; // provider omitted usage: unknown, never fabricated
+      out.push({
+        workspace: row.workspace,
+        model: typeof data.model === "string" && data.model ? data.model : "unknown",
+        input: tin,
+        output: typeof data.tokens_out === "number" ? data.tokens_out : 0,
+      });
+    }
+    return out;
+  }
 
   addMemory(workspace: string, content: string, tags: string[], runId: string): MemoryEntry {
     const e: MemoryEntry = {
@@ -165,6 +188,11 @@ export interface Stats {
   total: number; done: number; failed: number; cancelled: number;
   successRate: number; avgIterations: number; avgDurationMs: number;
   topFailingSteps: { step: string; count: number }[];
+  tokens: {
+    input: number; output: number;
+    byModel: { model: string; tokens: number }[];
+    byWorkspace: { workspace: string; tokens: number }[];
+  };
 }
 export function computeStats(store: RunStore, workspace?: string): Stats {
   const runs = store.listRuns(workspace, 10000).map((r) => r.result);
@@ -179,11 +207,26 @@ export function computeStats(store: RunStore, workspace?: string): Stats {
     const k = m ? m[1] : "other";
     failing[k] = (failing[k] ?? 0) + 1;
   }
+  const tokRows = store.stepTokenTotals(workspace);
+  let tokIn = 0, tokOut = 0;
+  const byModel = new Map<string, number>();
+  const byWorkspace = new Map<string, number>();
+  for (const r of tokRows) {
+    tokIn += r.input; tokOut += r.output;
+    byModel.set(r.model, (byModel.get(r.model) ?? 0) + r.input + r.output);
+    byWorkspace.set(r.workspace, (byWorkspace.get(r.workspace) ?? 0) + r.input + r.output);
+  }
+  const desc = (a: { tokens: number }, b: { tokens: number }) => b.tokens - a.tokens;
   return {
     total, done, failed, cancelled,
     successRate: total ? done / total : 0,
     avgIterations: total ? runs.reduce((a, r) => a + r.iterations, 0) / total : 0,
     avgDurationMs: dur.length ? dur.reduce((a, b) => a + b, 0) / dur.length : 0,
     topFailingSteps: Object.entries(failing).map(([step, count]) => ({ step, count })).sort((a, b) => b.count - a.count),
+    tokens: {
+      input: tokIn, output: tokOut,
+      byModel: [...byModel.entries()].map(([model, tokens]) => ({ model, tokens })).sort(desc).slice(0, 5),
+      byWorkspace: [...byWorkspace.entries()].map(([ws, tokens]) => ({ workspace: ws, tokens })).sort(desc).slice(0, 10),
+    },
   };
 }
