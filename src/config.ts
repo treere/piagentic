@@ -3,7 +3,11 @@ import { join, resolve, dirname } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { readFileSync as rf } from "node:fs";
 
-export interface McpServerDef { command?: string; args?: string[]; url?: string; tools?: string[] }
+export interface McpServerDef {
+  command?: string; args?: string[]; url?: string; tools?: string[];
+  env?: Record<string, string>; headers?: Record<string, string>;
+  cwd?: string; description?: string;
+}
 export interface AgentDef {
   name: string;
   role: string;
@@ -187,7 +191,17 @@ export function parsePipeline(text: string, source: string, baseDir: string | nu
   const mcpRaw = record(record(raw.mcp).servers);
   for (const [k, v] of Object.entries(mcpRaw)) {
     const r = record(v);
-    mcpServers[k] = { command: str(r.command) || undefined, args: strArr(r.args), url: str(r.url) || undefined, tools: strArr(r.tools) };
+    const strRecord = (v: unknown): Record<string, string> | undefined => {
+      const rec = record(v);
+      const out: Record<string, string> = {};
+      for (const [kk, vv] of Object.entries(rec)) if (typeof vv === "string") out[kk] = vv;
+      return Object.keys(out).length ? out : undefined;
+    };
+    mcpServers[k] = {
+      command: str(r.command) || undefined, args: strArr(r.args) || undefined, url: str(r.url) || undefined,
+      tools: strArr(r.tools) || undefined, env: strRecord(r.env), headers: strRecord(r.headers),
+      cwd: str(r.cwd) || undefined, description: str(r.description) || undefined,
+    };
   }
 
   return { agents, steps, doneWhen, project, mcpServers, source, warnings: [] };

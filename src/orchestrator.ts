@@ -11,7 +11,7 @@ import {
   type PipelineConfig, type AgentDef, type StepDef,
 } from "./config.js";
 import type { SessionFactory, SessionLike } from "./agent-session.js";
-import { toolsForRole } from "./agent-session.js";
+import { toMcpConfig, toolsForRole } from "./agent-session.js";
 import * as git from "./git.js";
 import { redactSecrets, cap, tail, classifyTask } from "./util.js";
 
@@ -331,6 +331,11 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
       let s = sessions.get(key);
       if (s) return s;
       const system = agent.systemPrompt || undefined;
+      const mcpServers = (agent.mcp ?? []).map((name) => {
+        const def = pipeline.mcpServers[name];
+        if (!def) throw new Error(`unknown MCP server '${name}' for agent '${agent.name}'`);
+        return { name, config: toMcpConfig(def) };
+      });
       s = await opts.sessionFactory({
         cwd: execWs, role: agent.role, name: agent.name,
         systemPrompt: system ?? "",
@@ -339,6 +344,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         thinking: agent.reasoningEffort || pipeline.project.reasoningEffort || "",
         coderCheck: agent.role === "coder" ? pipeline.project.coderCheck : [],
         workspaceRoot: ws,
+        mcpServers,
         onEvent: (e) => {
           const ev = (e && typeof e === "object" ? e : {}) as Record<string, unknown>;
           const type = typeof ev.type === "string" ? ev.type : "event";

@@ -25,7 +25,32 @@ export interface SessionRequest {
   coderCheck: string[];
   /** Workspace root for the guard extension (writes must stay inside). */
   workspaceRoot: string;
+  /** Agent-side MCP servers resolved from the pipeline config (opt-in per agent). */
+  mcpServers?: { name: string; config: Record<string, unknown> }[];
   onEvent?: (event: unknown) => void;
+}
+
+/** Map a pipeline `[mcp.servers.*]` definition onto a Pi MCP server config entry. */
+export function toMcpConfig(def: { command?: string; args?: string[]; url?: string; env?: Record<string, string>; headers?: Record<string, string>; cwd?: string; description?: string }): Record<string, unknown> {
+  // Note: `tools` allowlist from the TOML schema is not enforced in v1 —
+  // Pi tool exposure is resolved at connect time; all server tools are exposed.
+  if (def.command) {
+    return {
+      command: def.command,
+      ...(def.args?.length ? { args: def.args } : {}),
+      ...(def.env ? { env: def.env } : {}),
+      ...(def.cwd ? { cwd: def.cwd } : {}),
+      ...(def.description ? { description: def.description } : {}),
+    };
+  }
+  if (def.url) {
+    return {
+      url: def.url,
+      ...(def.headers ? { headers: def.headers } : {}),
+      ...(def.description ? { description: def.description } : {}),
+    };
+  }
+  throw new Error("MCP server needs either command (stdio) or url (http)");
 }
 
 export type SessionFactory = (req: SessionRequest) => Promise<SessionLike>;
@@ -113,8 +138,11 @@ export const piSessionFactory: SessionFactory = async (req) => {
     createAgentSession: (o: Record<string, unknown>) => Promise<{ session: Record<string, unknown> & SessionLikeInternals; modelFallbackMessage?: string }>;
     DefaultResourceLoader: new (o: Record<string, unknown>) => { reload(): Promise<void> };
     SessionManager: { inMemory(cwd?: string): unknown };
-    SettingsManager: { inMemory(o?: Record<string, unknown>): unknown };
+    SettingsManager: { inMemory(o?: Record<string, unknown>): { applyOverrides?(o: Record<string, unknown>): void } };
     ModelRuntime: { create(): Promise<{ getModel(p: string, id: string): unknown }> };
+    createMcpExtension?: (opts?: Record<string, unknown>) => unknown;
+    createCodemodeExtension?: (opts?: Record<string, unknown>) => unknown;
+    createToolSearchExtension?: () => unknown;
     getAgentDir(): string;
   };
   type SessionLikeInternals = {
@@ -124,6 +152,7 @@ export const piSessionFactory: SessionFactory = async (req) => {
     subscribe(cb: (e: unknown) => void): () => void;
     dispose(): void;
     abort(): Promise<void>;
+    bindExtensions?: (bindings: Record<string, unknown>) => Promise<void>;
   };
 
   if (!cachedRuntime) cachedRuntime = await pi.ModelRuntime.create();
@@ -137,7 +166,25 @@ export const piSessionFactory: SessionFactory = async (req) => {
     if (!model) throw new Error(`model not found in Pi registry: ${req.model} (check ~/.pi/agent/models.json / pi auth)`);
   }
 
-  const extensionFactories = [guardExtensionFactory(req.workspaceRoot)];
+  const extensionFactories: unknown[] = [guardExtensionFactory(req.workspaceRoot)];
+  const mcpServers = req.mcpServers ?? [];
+  const mcpRegisterErrors: string[] = [];
+  if (mcpServers.length && pi.createMcpExtension) {
+    // Verified against Pi 1.12 SDK: servers registered via registerMcpServer
+    // plus codemode/tool_search extensions (activated through defaultTools)
+    // are what actually expose mcp__<server>__<tool> tools to the model.
+    // loadConfig returns no file-based servers, so only pipeline-declared
+    // servers connect — never the user's global mcp.json entries.
+    extensionFactories.push((extPi: { registerMcpServer(name: string, config: Record<string, unknown>): void }) => {
+      for (const s of mcpServers) {
+        try { extPi.registerMcpServer(s.name, s.config); }
+        catch (e) { mcpRegisterErrors.push(`${s.name}: ${(e as Error).message}`); }
+      }
+    });
+    if (pi.createCodemodeExtension) extensionFactories.push(pi.createCodemodeExtension({ mode: "on" }));
+    if (pi.createToolSearchExtension) extensionFactories.push(pi.createToolSearchExtension());
+    extensionFactories.push(pi.createMcpExtension({ loadConfig: () => ({ servers: [], errors: [] }) }));
+  }
   const resourceLoader = new pi.DefaultResourceLoader({
     cwd: req.cwd,
     agentDir: pi.getAgentDir(),
@@ -147,6 +194,11 @@ export const piSessionFactory: SessionFactory = async (req) => {
   await resourceLoader.reload();
 
   const customTools = req.coderCheck.length ? [runCheckToolDefinition(req.coderCheck, req.cwd, 120)] : [];
+  const settingsManager = pi.SettingsManager.inMemory({ compaction: { enabled: true }, retry: { enabled: true, maxRetries: 2 } });
+  if (mcpServers.length) {
+    try { settingsManager.applyOverrides?.({ defaultTools: ["+codemode", "+tool_search"] }); }
+    catch { /* codemode/tool_search activation is best-effort via the tool allowlist below */ }
+  }
   const result = await pi.createAgentSession({
     cwd: req.cwd,
     modelRuntime: runtime,
@@ -154,11 +206,30 @@ export const piSessionFactory: SessionFactory = async (req) => {
     thinkingLevel: req.thinking || undefined,
     resourceLoader,
     sessionManager: pi.SessionManager.inMemory(req.cwd),
-    settingsManager: pi.SettingsManager.inMemory({ compaction: { enabled: true }, retry: { enabled: true, maxRetries: 2 } }),
-    tools: customTools.length ? [...req.tools, "run_check"] : req.tools,
+    settingsManager,
+    // MCP tools are named mcp__<server>__<tool> and are reached through the
+    // codemode/tool_search tools; the allowlist must admit all three
+    // alongside the role tools (verified live against Pi 1.12).
+    tools: [
+      ...req.tools,
+      ...(customTools.length ? ["run_check"] : []),
+      ...(mcpServers.length ? ["codemode", "tool_search", "mcp__*"] : []),
+    ],
     customTools,
   });
   const session = result.session;
+  if (mcpRegisterErrors.length) {
+    req.onEvent?.({ type: "mcp_unavailable", error: `MCP server registration failed (${mcpRegisterErrors.join("; ")}); continuing without those servers` });
+  }
+  if (mcpServers.length) {
+    try {
+      // Emits session_start, which connects the MCP servers in the background.
+      await session.bindExtensions?.({});
+    } catch (e) {
+      // Degrade gracefully: the run continues without MCP tools.
+      req.onEvent?.({ type: "mcp_unavailable", error: (e as Error).message });
+    }
+  }
   if (req.onEvent) session.subscribe((e: unknown) => req.onEvent?.(e));
   const allMessages = () => (session.messages ?? session.state?.messages ?? []) as unknown[];
   const sessionModel = (session as unknown as { model?: { provider?: string; id?: string } }).model;
