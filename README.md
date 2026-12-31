@@ -22,7 +22,7 @@ npm run build
 ## Usage
 
 ```bash
-# scaffold pipeline config in a repo (minimal .devswarm/pipeline.toml)
+# scaffold pipeline config in a repo (minimal .piagentic/pipeline.toml)
 piagentic init --dir /path/to/repo   # then set your test argv in [[steps]] test
 
 # run a task (commits on a task branch; no push by default)
@@ -39,13 +39,14 @@ piagentic watch <run-id> --server http://127.0.0.1:8765
 # history
 piagentic history --outcome FAILED --workspace myproj --since 7d
 piagentic stats --workspace myproj
-piagentic validate-config .devswarm
+piagentic validate-config .piagentic
 ```
 
-Pipeline config: `devswarm.toml` / `.devswarm/pipeline.toml` in the target
-repo (same schema as dev-swarm). Precedence: `--config` >
-`.devswarm/pipeline.toml` > `devswarm.toml` > named pipeline >
-built-in default.
+Pipeline config: `.piagentic/pipeline.toml` / `.piagentic.toml` in the
+target repo (same schema as dev-swarm). Legacy `.devswarm/pipeline.toml`
+and `devswarm.toml` are still honoured. Precedence: `--config` >
+`.piagentic/pipeline.toml` > `.devswarm/pipeline.toml` >
+`.piagentic.toml` > `devswarm.toml` > named pipeline > built-in default.
 
 Known deviations from `../agentic` (see
 `openspec/changes/pi-embedded-factory-port/`): no heuristic no-model
