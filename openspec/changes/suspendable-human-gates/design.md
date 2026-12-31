@@ -1,0 +1,106 @@
+# Design: suspendable-human-gates
+
+## Context
+
+Current gates are in-process promises: `Executor.approve()` resolves a
+promise the orchestrator is awaiting, holding `runningByWorkspace`, a
+worker slot and (in-place) the checked-out task branch. The decision is
+boolean-only and evaporates on restart (`markInterruptedRunning` sweeps
+running runs). The baseline spec already describes richer semantics —
+`gate = true` steps, `gate_timeout`/`gate_on_timeout`, cancel-wins,
+stall escalations — that the implementation only partially covers.
+
+## Goals / Non-Goals
+
+**Goals:** a gate must cost no executor capacity; the workspace must be
+left clean and reusable; the human must be able to send text that reaches
+the model; everything needed to resume must survive a restart; existing
+approve endpoints/UI keep working.
+
+**Non-Goals:** mid-step suspension; background timers that auto-answer
+exactly at deadlines (lazy evaluation instead); releasing workspaces for
+`commit_to_base` runs; multi-question gates.
+
+## Decisions
+
+### Gate abstraction in the orchestrator
+Replace `approve?: (runId, step) => Promise<boolean>` with
+`humanGate?: (req: GateRequest) => Promise<GateAnswer | SuspendSignal>`.
+`GateRequest = { step, kind: "approval" | "stall", prompt?, context }`
+where context carries the snapshot the human needs (plan summary, last
+test report tail, review verdict, changed files + diff stat).
+`GateAnswer = { decision: "approve" | "reject", text?: string }`.
+The CLI supplies a blocking stdin implementation; the executor supplies
+one that persists the gate and returns the suspend signal immediately.
+Stall escalation reuses the same path (kind `stall`).
+
+### Suspension protocol (workspace hygiene)
+On suspend the orchestrator/executor, in order:
+1. Build the gate snapshot (step index, iterations, phase history, plan,
+   test report, review, tokens, capped context pack and recent attempts).
+2. Checkpoint the workspace via the existing git helpers:
+   dirty tree → `commitAll` on the task branch with a
+   `wip(<run-id>): checkpoint before gate <step>` message (clean tree →
+   record HEAD). Record `{ branch, commit, baseCommit, originalBranch,
+   worktree }`.
+3. Release geometry: remove the worktree if any (branch persists);
+   in-place non-`commit_to_base` runs check the original branch back out
+   (tree is clean post-commit).
+4. Persist run with status `AWAITING_HUMAN` and outcome `SUSPENDED`
+   (new non-terminal outcome), emit `gate_requested` + `run_suspended`,
+   release busy-workspace and worker slot, pump the queue.
+
+`commit_to_base` runs checkpoint onto the current branch and cannot
+free the workspace: they keep the workspace reserved (other runs for
+that workspace stay queued) — v1 documented limitation, no stash tricks.
+
+### Resume protocol
+`POST /runs/{id}/answer {decision, text?}` (alias: `/approve`):
+- 404 unknown, 409 not awaiting a gate;
+- lazy timeout check: if `gate_timeout > 0` and now > deadline, apply
+  `gate_on_timeout` (`abort` → record `approval_timeout`, fail the run;
+  `approve` → treat as approve with an auto-approval event);
+- record `approval_granted`/`approval_rejected` with the text (redacted);
+- persist the answer, re-enqueue the run at the front of its workspace
+  queue, pump. On pump, `runTask` re-enters with resume state: recreate
+  geometry from the checkpoint (checkout branch / recreate worktree at
+  the checkpoint commit), skip steps before the stored index (emitting
+  `run_resumed`), then execute the gated step. Answer text is stored on
+  the run context and injected into the coder brief (and planner brief
+  on later retries) as `human_feedback`; stall approvals reset the
+  failure streak as today; reject fails the run naming the gated step.
+
+Cancel while suspended: mark `CANCELLED`, report the checkpoint branch
+in the run record; no workspace action needed (already clean).
+
+### Persistence shape
+No new tables: extend the JSON payload of the run record with
+`gate` and `resume` fields (store already round-trips the full record).
+Startup: `markInterruptedRunning` must skip `AWAITING_HUMAN` rows;
+suspended runs are listed with their gate object and overdue flag.
+`awaiting_approval` in API payloads becomes
+`{ step, kind, prompt, asked_at, deadline_at, overdue } | null`
+(back-compat: clients testing truthiness keep working).
+
+### Step config
+`StepDef` gains `gate: boolean`, `gate_prompt: string`,
+`gate_timeout: number`, `gate_on_timeout: "abort" | "approve"`, parsed
+and validated in `config.ts` (timeout >= 0, policy enum). Orchestrator
+checks `step.gate` before executing any step; `uses = "approval"` is
+normalized to a gate-only step. `skip_approvals` resolves gates
+immediately (recorded auto-approval) exactly as today, without suspending.
+
+## Risks / Trade-offs
+
+- Checkpoint commits add visible `wip(...)` commits on task branches;
+  the integrator's final commit sits on top — acceptable and auditable,
+  and the alternative (stash) hides state and conflicts on resume.
+- Resume re-runs the gated step's agent with a fresh session; in-session
+  conversation continuity is lost (the coder brief + feedback text carry
+  the context, as with retries today).
+- Lazy timeouts mean an unanswered gate with `gate_on_timeout = abort`
+  stays `AWAITING_HUMAN` (flagged overdue) until someone answers or
+  cancels it; no slot is held meanwhile, so this is safe.
+- `commit_to_base` workspaces remain reserved while suspended; users who
+  need parallel progress should use branch/worktree mode for gated runs
+  (documented in README).
