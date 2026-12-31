@@ -14,6 +14,7 @@ import type { SessionFactory, SessionLike } from "./agent-session.js";
 import { toMcpConfig, toolsForRole } from "./agent-session.js";
 import * as git from "./git.js";
 import { redactSecrets, cap, tail, classifyTask } from "./util.js";
+import { acquireWorkspaceLock, WorkspaceLockBusyError, type WorkspaceLock } from "./workspace-lock.js";
 
 export class WorkspaceBusyError extends Error {}
 const busyWorkspaces = new Set<string>();
@@ -208,8 +209,7 @@ interface StepOutcome { ok: boolean; error: string; outputTail: string }
 export async function runTask(task: string, workspaceDir: string, config: RunConfig, opts: RunOptions): Promise<RunResult> {
   const ws = resolve(workspaceDir);
   if (!existsSync(ws)) throw new Error(`workspace not found: ${ws}`);
-  if (busyWorkspaces.has(ws)) throw new WorkspaceBusyError(`workspace busy: ${ws}`);
-  busyWorkspaces.add(ws);
+  let fileLock: WorkspaceLock | null = null;
 
   const result = emptyResult(task, ws);
   const pipeline: PipelineConfig = opts.pipeline ?? resolvePipeline(ws, opts.configPath, config.pipelineName);
@@ -251,6 +251,16 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
     emit(opts, result, "run_finished", msg);
     emit(opts, result, result.outcome === "CANCELLED" ? "cancelled" : "failed", msg);
   };
+
+  // Acquire exclusivity right before executing: in-process set + cross-process file lock.
+  if (busyWorkspaces.has(ws)) throw new WorkspaceBusyError(`workspace busy: ${ws}`);
+  try {
+    fileLock = acquireWorkspaceLock(ws);
+  } catch (e) {
+    if (e instanceof WorkspaceLockBusyError) throw new WorkspaceBusyError(e.message);
+    throw e;
+  }
+  busyWorkspaces.add(ws);
 
   try {
     if (!git.isRepo(ws)) result.warnings.push("workspace is not a git repository; git operations will be skipped where possible");
@@ -865,6 +875,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
   } finally {
     for (const s of allSessions) { try { s.dispose(); } catch { /* ignore */ } }
     busyWorkspaces.delete(ws);
+    try { fileLock?.release(); } catch { /* best-effort */ }
     if (worktreePath) {
       try { git.worktreeRemove(ws, worktreePath); } catch { /* branch remains */ }
     }
