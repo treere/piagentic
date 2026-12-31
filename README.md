@@ -68,10 +68,12 @@ gate's revise-from step (default: first authoring step) with your text
 as feedback, re-validates, re-checkpoints and asks again, bounded by
 `max_iterations`; `reject` fails the run. Gate state persists across
 service restarts; timeouts are evaluated lazily against the persisted
-deadline when you answer. Known limitation: `commit_to_base` runs
-checkpoint onto your current branch and keep the workspace reserved
-while suspended — use branch/worktree mode for gated runs you want
-fully parallel.
+deadline when you answer. `commit_to_base` runs park their checkpoint
+on a temporary `agent/<run>-wip` branch and reset your branch back to
+the pre-run commit, so the workspace is released cleanly; on resume
+they continue on the temp branch and the integrator fast-forwards your
+branch onto it (if your branch moved meanwhile, integration fails
+cleanly with the temp branch preserved for a manual merge).
 
 Known deviations from `../agentic` (see
 `openspec/changes/pi-embedded-factory-port/`): no heuristic no-model

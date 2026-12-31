@@ -18,8 +18,7 @@ the model; everything needed to resume must survive a restart; existing
 approve endpoints/UI keep working.
 
 **Non-Goals:** mid-step suspension; background timers that auto-answer
-exactly at deadlines (lazy evaluation instead); releasing workspaces for
-`commit_to_base` runs; multi-question gates.
+exactly at deadlines (lazy evaluation instead); multi-question gates.
 
 ## Decisions
 
@@ -51,9 +50,15 @@ On suspend the orchestrator/executor, in order:
    (new non-terminal outcome), emit `gate_requested` + `run_suspended`,
    release busy-workspace and worker slot, pump the queue.
 
-`commit_to_base` runs checkpoint onto the current branch and cannot
-free the workspace: they keep the workspace reserved (other runs for
-that workspace stay queued) — v1 documented limitation, no stash tricks.
+`commit_to_base` runs release the workspace via a temporary branch:
+the checkpoint commit is also pointed at by `agent/<run>-wip`, and the
+current branch is reset back to the pre-run base commit (tree clean at
+the base state). On resume the run checks the temp branch out; its
+integrate step then fast-forwards the original branch onto the temp
+branch — if the original branch moved during suspension, integration
+fails cleanly with the temp branch preserved for a manual merge instead
+of interleaving histories. (No stash: invisible, conflict-prone on pop,
+and fragile with multiple suspended runs.)
 
 ### Resume protocol
 `POST /runs/{id}/answer {decision, text?}` (alias: `/approve`):
@@ -128,6 +133,7 @@ immediately (recorded auto-approval) exactly as today, without suspending.
 - Lazy timeouts mean an unanswered gate with `gate_on_timeout = abort`
   stays `AWAITING_HUMAN` (flagged overdue) until someone answers or
   cancels it; no slot is held meanwhile, so this is safe.
-- `commit_to_base` workspaces remain reserved while suspended; users who
-  need parallel progress should use branch/worktree mode for gated runs
-  (documented in README).
+- `commit_to_base` suspension uses a temp wip branch; if the original
+  branch moved during suspension, the resumed integrate step fails
+  cleanly (temp branch preserved) rather than merging automatically —
+  a deliberate safe default over surprise merge commits.

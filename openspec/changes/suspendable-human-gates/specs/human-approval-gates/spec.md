@@ -42,7 +42,7 @@ Cancelling a run that is waiting at a gate SHALL resolve it as CANCELLED promptl
 ## ADDED Requirements
 
 ### Requirement: Suspended runs checkpoint and release the workspace
-On suspension the system SHALL commit any dirty tree as a checkpoint commit on the run's task branch (`wip(<run-id>): checkpoint before gate <step>`), remove the run's worktree if any (the branch persists), and in in-place branch mode check the original branch back out; `commit_to_base` runs SHALL checkpoint onto the current branch and keep the workspace reserved while suspended. The checkpoint commit and branch SHALL be recorded in the gate state.
+On suspension the system SHALL commit any dirty tree as a checkpoint commit on the run's task branch (`wip(<run-id>): checkpoint before gate <step>`), remove the run's worktree if any (the branch persists), and in in-place branch mode check the original branch back out; `commit_to_base` runs SHALL park the checkpoint on a temporary `agent/<run>-wip` branch and reset the current branch to the pre-run commit so the workspace is released, and on resume SHALL continue on the temp branch and fast-forward the original branch at integration (failing cleanly with the temp branch preserved if the original branch moved meanwhile). The checkpoint commit and branch SHALL be recorded in the gate state.
 
 #### Scenario: Dirty tree is checkpointed on suspend
 - **WHEN** a run with uncommitted coder changes reaches a gate

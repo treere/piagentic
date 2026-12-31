@@ -16,6 +16,7 @@
 - [x] `answer(runId, {decision, text})`: 404/409 semantics, lazy timeout evaluation (approval_timeout event; abort fails run / approve auto-approves), record approval event with redacted text, re-enqueue at workspace queue front and pump
 - [x] Startup: AWAITING_HUMAN runs survive restart (not swept to INTERRUPTED); suspended run exposes gate object + overdue flag in summaries
 - [x] Cancel of a suspended run: CANCELLED, checkpoint branch reported, workspace untouched
+- [x] `commit_to_base` suspension via temp `agent/<run>-wip` branch (current branch reset to pre-run commit, workspace released); resume continues on the temp branch and integrate fast-forwards the original branch, failing cleanly with the temp branch preserved if it moved meanwhile (+ tests)
 
 ## 4. API + UI + MCP + CLI
 - [x] Service: POST /runs/{id}/answer {decision, text?}; /approve delegates (decision + optional text); run payloads carry gate object instead of step-name string for awaiting_approval

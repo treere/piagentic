@@ -50,9 +50,12 @@ the dashboard, phone included — whenever they get to it.
   reports the checkpoint branch for manual recovery.
 - Workspace hygiene at suspend: dirty tree is checkpoint-committed on
   the task branch; worktrees are removed (branch persists); in-place
-  runs check the original branch back out. `commit_to_base` runs cannot
-  release the workspace (the WIP commits live on the user's branch) and
-  stay reserved until answered — documented limitation.
+  runs check the original branch back out. `commit_to_base` runs park
+  the checkpoint on a temporary `agent/<run>-wip` branch and reset the
+  current branch to the pre-run commit, so the workspace is released
+  cleanly; on resume they continue on the temp branch and integrate
+  fast-forwards the original branch onto it (failing cleanly, branch
+  preserved, if the original branch moved meanwhile).
 
 ## Capabilities
 
@@ -81,4 +84,4 @@ the dashboard, phone included — whenever they get to it.
   tool (with `run_approve` delegating), CLI stdin gate text capture.
 - Out of scope: multiple simultaneous human questions per run; scheduled
   wake-ups without an answer; suspending mid-step (only at step
-  boundaries); releasing the workspace for `commit_to_base` runs.
+  boundaries).
