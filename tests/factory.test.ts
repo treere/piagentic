@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { runTaskEntry } from "../src/api.js";
+import { RunStore } from "../src/store.js";
+import type { RunEvent } from "../src/orchestrator.js";
 import { DEFAULT_RUN_CONFIG } from "../src/models.js";
 import type { SessionFactory, SessionLike } from "../src/agent-session.js";
 
@@ -139,6 +141,74 @@ function fakeSession(fn: (text: string, call: number) => string): SessionLike {
     abort() {},
   };
 }
+
+describe("live agent event enrichment", () => {
+  it("attaches tool/text details, coalesces deltas into progress, and tracks the current step", async () => {
+    const repo = makeRepo();
+    const pipeline = `
+[[steps]]
+name = "implement"
+uses = "agent.coder"
+phase = "implement"
+
+[done_when]
+plan = false
+tests_passed = false
+approved = false
+committed = false
+`;
+    const cfgPath = join(repo, "pipeline.toml");
+    writeFileSync(cfgPath, pipeline);
+    const storePath = `${repo}-store.db`;
+    const events: RunEvent[] = [];
+    let markerDuringStep: string | null = null;
+    const factory: SessionFactory = async (req) => {
+      let text = "";
+      return {
+        async prompt() {
+          req.onEvent?.({ type: "tool_execution_start", toolCallId: "1", toolName: "edit", args: { path: "hello.txt" } });
+          for (let i = 0; i < 3; i++) {
+            req.onEvent?.({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "abc" } });
+          }
+          req.onEvent?.({ type: "tool_execution_end", toolCallId: "1", toolName: "edit", result: "ok", isError: false, durationMs: 12 });
+          req.onEvent?.({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "wrote it" }] } });
+          writeFileSync(join(req.cwd, "hello.txt"), "hello\n");
+          text = JSON.stringify({ summary: "ok", changed_files: ["hello.txt"] });
+        },
+        lastText: () => text,
+        usage: () => ({ input: 1, output: 1 }),
+        dispose() {},
+        abort() {},
+      };
+    };
+    const probe = new RunStore(storePath);
+    const result = await runTaskEntry("Add hello file", repo, { ...DEFAULT_RUN_CONFIG, maxIterations: 1 }, {
+      configPath: cfgPath, sessionFactory: factory, storePath,
+      onEvent: (e) => {
+        events.push(e);
+        if (e.kind === "step_started") {
+          const last = probe.lastStepEvent(e.runId);
+          markerDuringStep = last ? last.kind : null;
+        }
+      },
+    });
+    probe.close();
+    expect(result.outcome).toBe("DONE");
+    // step_started is the latest lifecycle marker even with many agent rows after it
+    expect(markerDuringStep).toBe("step_started");
+    const toolStart = events.find((e) => e.kind === "agent_event" && e.data?.event === "tool_execution_start");
+    expect(toolStart?.data?.tool).toBe("edit");
+    expect(toolStart?.data?.args).toBe("hello.txt");
+    const toolEnd = events.find((e) => e.kind === "agent_event" && e.data?.event === "tool_execution_end");
+    expect(toolEnd?.data?.is_error).toBe(false);
+    expect(toolEnd?.data?.duration_ms).toBe(12);
+    const assistant = events.find((e) => e.kind === "agent_event" && e.data?.event === "message_end" && e.data?.text);
+    expect(assistant?.data?.text).toBe("wrote it");
+    const progress = events.filter((e) => e.kind === "progress");
+    expect(progress.length).toBeGreaterThan(0);
+    expect(String(progress[0].data?.text)).toContain("abc");
+  }, 60000);
+});
 
 describe("routing regressions", () => {
   it("explicit task_kind wins over planner/heuristic kind in `when` before plan", async () => {

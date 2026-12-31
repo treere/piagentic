@@ -64,6 +64,43 @@ base_branch = "main"
     expect(cfg.steps[0].name).toBe("nested");
   });
 
+  it(".piagentic/pipeline.toml is auto-resolved", () => {
+    const dir = mkdtempSync(join(tmpdir(), "piagentic-cfg3-"));
+    mkdirSync(join(dir, ".piagentic"));
+    writeFileSync(join(dir, ".piagentic", "pipeline.toml"), `[[steps]]\nname = "nested"\nuses = "command"\nargv = ["true"]\n`);
+    const cfg = resolvePipeline(dir);
+    expect(cfg.source).toContain(".piagentic/pipeline.toml");
+    expect(cfg.steps[0].name).toBe("nested");
+  });
+
+  it(".piagentic/pipeline.toml wins over .devswarm/pipeline.toml and over .piagentic.toml", () => {
+    const dir = mkdtempSync(join(tmpdir(), "piagentic-cfg4-"));
+    writeFileSync(join(dir, ".piagentic.toml"), `[[steps]]\nname = "flat"\nuses = "command"\nargv = ["true"]\n`);
+    mkdirSync(join(dir, ".devswarm"));
+    writeFileSync(join(dir, ".devswarm", "pipeline.toml"), `[[steps]]\nname = "legacy"\nuses = "command"\nargv = ["true"]\n`);
+    mkdirSync(join(dir, ".piagentic"));
+    writeFileSync(join(dir, ".piagentic", "pipeline.toml"), `[[steps]]\nname = "new"\nuses = "command"\nargv = ["true"]\n`);
+    const cfg = resolvePipeline(dir);
+    expect(cfg.steps[0].name).toBe("new");
+    expect(cfg.source).toContain(".piagentic/pipeline.toml");
+  });
+
+  it("resolves a workspace .piagentic.toml single-file config", () => {
+    const dir = mkdtempSync(join(tmpdir(), "piagentic-cfg5-"));
+    writeFileSync(join(dir, ".piagentic.toml"), `[[steps]]\nname = "only"\nuses = "command"\nargv = ["true"]\n`);
+    const cfg = resolvePipeline(dir);
+    expect(cfg.source).toContain(".piagentic.toml");
+    expect(cfg.steps).toHaveLength(1);
+  });
+
+  it("named pipelines are found under .piagentic/pipelines", () => {
+    const dir = mkdtempSync(join(tmpdir(), "piagentic-cfg6-"));
+    mkdirSync(join(dir, ".piagentic", "pipelines"), { recursive: true });
+    writeFileSync(join(dir, ".piagentic", "pipelines", "fast.toml"), `[[steps]]\nname = "fast"\nuses = "command"\nargv = ["true"]\n`);
+    const cfg = resolvePipeline(dir, null, "fast");
+    expect(cfg.steps[0].name).toBe("fast");
+  });
+
   it("rejects invalid TOML", () => {
     expect(() => parsePipeline("this is = = not toml [[[", "bad")).toThrow();
   });

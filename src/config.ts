@@ -184,17 +184,24 @@ export function defaultPipeline(): PipelineConfig {
   return parsePipeline(defaultPipelineText(), "default");
 }
 
+/** Primary configuration directory; `.devswarm` is still honoured as legacy fallback. */
+export const CONFIG_DIR = ".piagentic";
+export const LEGACY_CONFIG_DIR = ".devswarm";
+/** Primary single-file config; `devswarm.toml` is still honoured as legacy fallback. */
+export const CONFIG_FILE = ".piagentic.toml";
+export const LEGACY_CONFIG_FILE = "devswarm.toml";
+
 export function listNamedPipelines(workspaceDir: string): string[] {
-  const dirs = [join(workspaceDir, ".devswarm", "pipelines")];
-  const names: string[] = [];
+  const dirs = [join(workspaceDir, CONFIG_DIR, "pipelines"), join(workspaceDir, LEGACY_CONFIG_DIR, "pipelines")];
+  const names = new Set<string>();
   for (const d of dirs) {
     if (!existsSync(d)) continue;
-    for (const f of readdirSync(d)) if (f.endsWith(".toml")) names.push(f.replace(/\.toml$/, ""));
+    for (const f of readdirSync(d)) if (f.endsWith(".toml")) names.add(f.replace(/\.toml$/, ""));
   }
-  return names.sort();
+  return [...names].sort();
 }
 
-/** Resolve pipeline for a workspace. Precedence: explicit path > .devswarm/pipeline.toml > devswarm.toml > named > built-in default. */
+/** Resolve pipeline for a workspace. Precedence: explicit path > .piagentic/pipeline.toml > .devswarm/pipeline.toml > .piagentic.toml > devswarm.toml > named > built-in default. */
 export function resolvePipeline(workspaceDir: string, explicitPath?: string | null, pipelineName?: string): PipelineConfig {
   const ws = resolve(workspaceDir);
   if (explicitPath) {
@@ -205,24 +212,32 @@ export function resolvePipeline(workspaceDir: string, explicitPath?: string | nu
     return cfg;
   }
   if (pipelineName) {
-    const named = join(ws, ".devswarm", "pipelines", `${pipelineName}.toml`);
-    if (!existsSync(named)) throw new Error(`named pipeline '${pipelineName}' not found at ${named}`);
+    const candidates = [
+      join(ws, CONFIG_DIR, "pipelines", `${pipelineName}.toml`),
+      join(ws, LEGACY_CONFIG_DIR, "pipelines", `${pipelineName}.toml`),
+    ];
+    const named = candidates.find((c) => existsSync(c));
+    if (!named) throw new Error(`named pipeline '${pipelineName}' not found (looked in ${candidates.join(", ")})`);
     const cfg = parsePipeline(readFileSync(named, "utf8"), `named:${named}`, dirname(named));
     cfg.source = `named:${named}`;
     return cfg;
   }
-  // .devswarm directory wins over devswarm.toml (mirrors agentic)
-  const dirPipeline = join(ws, ".devswarm", "pipeline.toml");
-  if (existsSync(dirPipeline)) {
-    const cfg = parsePipeline(readFileSync(dirPipeline, "utf8"), `project:${dirPipeline}`, join(ws, ".devswarm"));
-    cfg.source = `project:${dirPipeline}`;
-    return cfg;
+  // the config directory wins over the single-file config; .piagentic is looked up before .devswarm
+  for (const dir of [CONFIG_DIR, LEGACY_CONFIG_DIR]) {
+    const dirPipeline = join(ws, dir, "pipeline.toml");
+    if (existsSync(dirPipeline)) {
+      const cfg = parsePipeline(readFileSync(dirPipeline, "utf8"), `project:${dirPipeline}`, join(ws, dir));
+      cfg.source = `project:${dirPipeline}`;
+      return cfg;
+    }
   }
-  const flat = join(ws, "devswarm.toml");
-  if (existsSync(flat)) {
-    const cfg = parsePipeline(readFileSync(flat, "utf8"), `project:${flat}`, ws);
-    cfg.source = `project:${flat}`;
-    return cfg;
+  for (const name of [CONFIG_FILE, LEGACY_CONFIG_FILE]) {
+    const flat = join(ws, name);
+    if (existsSync(flat)) {
+      const cfg = parsePipeline(readFileSync(flat, "utf8"), `project:${flat}`, ws);
+      cfg.source = `project:${flat}`;
+      return cfg;
+    }
   }
   const cfg = defaultPipeline();
   cfg.source = "default";

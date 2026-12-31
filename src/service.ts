@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_RUN_CONFIG, type RunConfig } from "./models.js";
-import { resolvePipeline, listNamedPipelines } from "./config.js";
+import { resolvePipeline, listNamedPipelines, CONFIG_DIR, LEGACY_CONFIG_DIR, CONFIG_FILE, LEGACY_CONFIG_FILE } from "./config.js";
 import { Executor } from "./executor.js";
 import { RunStore, type RunRecord, type StoredRequest } from "./store.js";
 import * as git from "./git.js";
@@ -127,12 +127,11 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
   };
 
   const currentStepFor = (id: string): string | null => {
-    let cur: string | null = null;
-    for (const { event } of store.listEvents(id, 0, 1000)) {
-      if (event.kind === "step_started") cur = typeof event.step === "string" && event.step ? event.step : typeof event.data?.step === "string" ? event.data.step : null;
-      else if (event.kind === "step" || event.kind === "step_skipped" || event.kind === "step_finished" || event.kind === "step_failed") cur = null;
-    }
-    return cur;
+    // Only step lifecycle events matter here: agent_event/progress rows vastly
+    // outnumber them, so scanning the first 1000 events lost the marker.
+    const last = store.lastStepEvent(id);
+    if (!last || last.kind !== "step_started") return null;
+    return typeof last.step === "string" && last.step ? last.step : typeof last.data?.step === "string" ? last.data.step : null;
   };
   const queuePositions = (): Map<string, number> => {
     const out = new Map<string, number>();
@@ -315,11 +314,19 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
             const addFile = (fp: string) => {
               try { files.push({ path: fp.slice(p.length + 1), content: readFileSync(fp, "utf8").slice(0, 8000) }); } catch { /* ignore */ }
             };
-            const devDir = join(p, ".devswarm");
-            if (existsSync(devDir)) {
+            let foundDir = false;
+            for (const name of [CONFIG_DIR, LEGACY_CONFIG_DIR]) {
+              const devDir = join(p, name);
+              if (!existsSync(devDir)) continue;
+              foundDir = true;
               const walk = (d: string) => { for (const e of readdirSync(d)) { const fp = join(d, e); if (statSync(fp).isDirectory()) walk(fp); else addFile(fp); } };
               walk(devDir);
-            } else if (existsSync(join(p, "devswarm.toml"))) addFile(join(p, "devswarm.toml"));
+            }
+            if (!foundDir) {
+              for (const name of [CONFIG_FILE, LEGACY_CONFIG_FILE]) {
+                if (existsSync(join(p, name))) { addFile(join(p, name)); break; }
+              }
+            }
             const pr = pipeline.project;
             cfgInfo = {
               source: pipeline.source,

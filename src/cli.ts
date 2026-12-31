@@ -3,7 +3,7 @@ import { createInterface } from "node:readline";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DEFAULT_RUN_CONFIG, type RunConfig } from "./models.js";
-import { resolvePipeline, parsePipeline, defaultPipelineText } from "./config.js";
+import { resolvePipeline, parsePipeline, defaultPipelineText, CONFIG_DIR, LEGACY_CONFIG_DIR, CONFIG_FILE, LEGACY_CONFIG_FILE } from "./config.js";
 import { RunStore, computeStats, type RunRecord } from "./store.js";
 import { runTaskEntry } from "./api.js";
 import * as git from "./git.js";
@@ -65,7 +65,7 @@ function exportMarkdown(rec: RunRecord): string {
   return lines.join("\n");
 }
 
-const MINIMAL_PIPELINE = `# piagentic pipeline (auto-discovered from .devswarm/pipeline.toml)
+const MINIMAL_PIPELINE = `# piagentic pipeline (auto-discovered from .piagentic/pipeline.toml)
 # Built-in agents planner/coder/tester/reviewer/integrator are used unless overridden below.
 # Declare your verification here: tester argv or a command step with verify = true.
 
@@ -302,8 +302,14 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         warnings: pipeline.warnings,
       }, null, 2));
       if (has(args, "raw")) {
-        const devDir = join(dir, ".devswarm");
-        if (existsSync(devDir)) console.log(`\n.devswarm files:\n${walkFiles(devDir).join("\n")}`);
+        for (const name of [CONFIG_DIR, LEGACY_CONFIG_DIR]) {
+          const devDir = join(dir, name);
+          if (existsSync(devDir)) console.log(`\n${name} files:\n${walkFiles(devDir).join("\n")}`);
+        }
+        for (const name of [CONFIG_FILE, LEGACY_CONFIG_FILE]) {
+          const flat = join(dir, name);
+          if (existsSync(flat)) console.log(`\n${name}`);
+        }
       }
       return 0;
     }
@@ -318,7 +324,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
     case "init": {
       const dir = resolve(get(args, "dir", "."));
-      const devDir = join(dir, ".devswarm");
+      const devDir = join(dir, CONFIG_DIR);
       mkdirSync(devDir, { recursive: true });
       const pipelinePath = join(devDir, "pipeline.toml");
       if (existsSync(pipelinePath)) { console.log(`${pipelinePath} already exists; left untouched`); return 0; }
@@ -339,7 +345,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         if (existsSync(p) && !p.endsWith(".toml")) resolvePipeline(p);
         else {
           const text = readFileSync(p, "utf8");
-          parsePipeline(text, p, p.includes(".devswarm") ? join(p, "..") : join(p, ".."));
+          parsePipeline(text, p, join(p, ".."));
         }
         console.log("valid");
         return 0;

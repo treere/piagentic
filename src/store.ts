@@ -97,6 +97,14 @@ export class RunStore {
       e.runId, e.ts, e.kind, JSON.stringify({ ...e, message: e.message ? redactSecrets(e.message) : e.message }),
     );
   }
+  /** Latest step lifecycle event for a run (ignores the much more numerous agent/progress rows). */
+  lastStepEvent(runId: string): RunEvent | null {
+    const row = this.db.prepare(
+      "SELECT payload FROM events WHERE run_id = ? AND kind IN ('step_started','step','step_skipped','step_finished','step_failed') ORDER BY id DESC LIMIT 1",
+    ).get(runId) as { payload: string } | undefined;
+    return row ? (JSON.parse(row.payload) as RunEvent) : null;
+  }
+
   listEvents(runId: string, afterId = 0, limit = 500): { id: number; event: RunEvent }[] {
     const rows = this.db.prepare("SELECT id, payload FROM events WHERE run_id = ? AND id > ? ORDER BY id ASC LIMIT ?")
       .all(runId, afterId, limit) as { id: number; payload: string }[];

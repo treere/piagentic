@@ -50,6 +50,51 @@ function emit(opts: RunOptions, result: RunResult, kind: string, message = "", s
   opts.onEvent?.({ runId: result.runId, ts: new Date().toISOString(), kind, step, phase, message, data: flat });
 }
 
+function oneLine(text: string, maxChars: number): string {
+  return cap(String(text).replace(/\s+/g, " ").trim(), maxChars);
+}
+
+function contentText(content: unknown): string {
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((b) => (b && typeof b === "object" && (b as { type?: string }).type === "text"
+      ? String((b as { text?: unknown }).text ?? "") : ""))
+    .filter(Boolean)
+    .join("\n");
+}
+
+function summarizeToolArgs(toolName: string, args: unknown): string {
+  const a = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
+  const pick = (k: string) => (typeof a[k] === "string" ? (a[k] as string) : "");
+  if (toolName === "bash" || toolName === "shell" || toolName === "command") return oneLine(pick("command"), 160);
+  if (toolName === "run_check") return oneLine(pick("name") || pick("argv") || JSON.stringify(a), 160);
+  if (toolName === "edit" || toolName === "write" || toolName === "read" || toolName === "multi-edit") {
+    const paths = ["path", "file_path", "filePath"].map(pick).filter(Boolean);
+    if (!paths.length && Array.isArray(a.edits)) paths.push(`${(a.edits as unknown[]).length} edits`);
+    return oneLine(paths.join(", ") || JSON.stringify(a), 160);
+  }
+  if (pathsOrKeys(a)) return oneLine(pathsOrKeys(a), 160);
+  return oneLine(redactSecrets(JSON.stringify(a ?? {})), 160);
+}
+
+function pathsOrKeys(a: Record<string, unknown>): string {
+  const parts: string[] = [];
+  for (const k of ["pattern", "query", "glob", "url"]) {
+    const v = a[k];
+    if (typeof v === "string" && v) parts.push(k === "pattern" || k === "query" ? `${v}` : `${k}:${v}`);
+  }
+  for (const k of ["path", "file_path", "dir", "cwd"]) {
+    const v = a[k];
+    if (typeof v === "string" && v) parts.push(v);
+  }
+  return parts.join(" ");
+}
+
+function summarizeToolResult(res: unknown): string {
+  const text = oneLine(contentText(res) || (typeof res === "string" ? res : ""), 200);
+  return redactSecrets(text);
+}
+
 function parseJsonObject(text: string): Record<string, unknown> | null {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
@@ -209,6 +254,8 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
     };
 
     const sessions = new Map<string, SessionLike>();
+    const liveText = new Map<string, { buf: string; lastEmit: number }>();
+    const LIVE_TEXT_INTERVAL_MS = 2000;
     const getSession = async (agent: AgentDef, step: StepDef): Promise<SessionLike> => {
       const key = agent.name;
       let s = sessions.get(key);
@@ -223,9 +270,69 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         coderCheck: agent.role === "coder" ? pipeline.project.coderCheck : [],
         workspaceRoot: ws,
         onEvent: (e) => {
-          const type = (e as { type?: string })?.type ?? "event";
-          if (type === "message_update") return;
-          emit(opts, result, "agent_event", "", step.name, "", { agent: agent.name, event: type });
+          const ev = (e && typeof e === "object" ? e : {}) as Record<string, unknown>;
+          const type = typeof ev.type === "string" ? ev.type : "event";
+          const base = { agent: agent.name, event: type };
+          if (type === "message_update") {
+            // Streaming deltas: never persisted raw (10k+ rows per answer). Coalesce
+            // into a throttled `progress` event carrying the text accumulated so far.
+            const ame = ev.assistantMessageEvent as {
+              type?: string; delta?: string; contentIndex?: number;
+              partial?: { content?: unknown };
+            } | undefined;
+            if (ame && typeof ame.delta === "string" && (ame.type === "text_delta" || ame.type === "thinking_delta")) {
+              let st = liveText.get(agent.name);
+              if (!st) { st = { buf: "", lastEmit: 0 }; liveText.set(agent.name, st); }
+              st.buf = (st.buf + ame.delta).slice(-600);
+              const now = Date.now();
+              if (now - st.lastEmit >= LIVE_TEXT_INTERVAL_MS) {
+                st.lastEmit = now;
+                // Prefer the block being streamed in `partial` (full text so far):
+                // the delta buffer above only holds the last 600 chars since the burst began.
+                const blocks = Array.isArray(ame.partial?.content)
+                  ? ame.partial!.content as Array<{ type?: string; text?: string; thinking?: string }>
+                  : [];
+                const block = typeof ame.contentIndex === "number" ? blocks[ame.contentIndex] : undefined;
+                const full = block ? String((block.type === "thinking" ? block.thinking : block.text) ?? "") : "";
+                emit(opts, result, "progress", "", step.name, "", {
+                  agent: agent.name,
+                  stream: ame.type === "thinking_delta" ? "thinking" : "text",
+                  text: redactSecrets(oneLine(full || st.buf, 400)),
+                });
+              }
+            }
+            return;
+          }
+          if (type === "message_end") {
+            liveText.delete(agent.name);
+            const msg = ev.message as { role?: string; content?: unknown; errorMessage?: string } | undefined;
+            const text = msg?.role === "assistant" ? oneLine(contentText(msg.content), 400) : "";
+            const extra: Record<string, unknown> = {};
+            if (text) extra.text = redactSecrets(text);
+            if (msg?.errorMessage) extra.error = oneLine(String(msg.errorMessage), 300);
+            emit(opts, result, "agent_event", "", step.name, "", { ...base, ...extra });
+            return;
+          }
+          if (type === "tool_execution_start") {
+            const tool = String(ev.toolName ?? "");
+            emit(opts, result, "agent_event", "", step.name, "", {
+              ...base, tool, args: summarizeToolArgs(tool, ev.args),
+            });
+            return;
+          }
+          if (type === "tool_execution_end") {
+            const tool = String(ev.toolName ?? "");
+            const isError = ev.isError === true;
+            const extra: Record<string, unknown> = { tool, is_error: isError };
+            if (typeof ev.durationMs === "number") extra.duration_ms = Math.round(ev.durationMs);
+            if (isError) {
+              const resultText = summarizeToolResult(ev.result);
+              if (resultText) extra.result = resultText;
+            }
+            emit(opts, result, "agent_event", "", step.name, "", { ...base, ...extra });
+            return;
+          }
+          emit(opts, result, "agent_event", "", step.name, "", base);
         },
       });
       sessions.set(key, s);

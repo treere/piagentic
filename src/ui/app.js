@@ -158,7 +158,7 @@ async function refreshQueue() {
     const data = await api("/queue");
     const card = $("#queueCard"), body = $("#queueBody");
     if (!card || !body) return;
-    const entries = data.queue || [];
+    const entries = (data.queue || []).filter((e) => !state.project || e.workspace === state.project.path);
     card.hidden = !entries.length;
     body.innerHTML = entries.map((e) => `<div class="row"><span class="mono">#${e.position_in_workspace}</span> <span class="mono">${esc(e.run_id)}</span> <span class="task-cell" title="${esc(e.task || "")}">${esc(e.task || "")}</span> <span class="muted">${esc((e.workspace || "").split("/").pop())} · ${timeago(e.enqueued_at)}</span>${e.paused ? ' <span class="pill warn">paused</span>' : ""} <button data-qpromote="${e.run_id}">Promote</button> <button data-qedit="${e.run_id}">Edit</button> <button class="danger" data-qcancel="${e.run_id}">Cancel</button></div>`).join("");
     body.querySelectorAll("[data-qcancel]").forEach((b) => (b.onclick = async () => {
@@ -592,16 +592,81 @@ async function downloadExport(runId) {
   } catch (e) { toast(`export failed: ${e.message}`, true); }
 }
 
+// Low-value lifecycle chatter from the Pi agent session: hidden from the ALL
+// view (pick kind "agent_event" to see them) so the feed stays readable.
+const EVENT_NOISE = new Set(["agent_start", "agent_end", "turn_start", "turn_end", "message_start", "message_end", "agent_settled", "entry_appended", "queue_update"]);
+
+function eventInfo(e) {
+  const p = e.data && typeof e.data === "object" ? e.data : (typeof e.data === "string" ? { message: e.data } : {});
+  const d = p.data && typeof p.data === "object" ? p.data : p;
+  return { p, d, ts: p.ts || e.ts || "", step: p.step || d.step || "", phase: p.phase || d.phase || "" };
+}
+
+function isNoiseEvent(e) {
+  if (e.kind !== "agent_event") return false;
+  const { d } = eventInfo(e);
+  return !!d.event && EVENT_NOISE.has(d.event) && !d.tool && !d.text && !d.error;
+}
+
+function eventLine(e) {
+  const { p, d, ts, step, phase } = eventInfo(e);
+  const parts = [step, phase && phase !== step ? phase : ""].filter(Boolean);
+  const flat = (s) => String(s).replace(/\s+/g, " ").trim();
+  const clock = String(ts).match(/T(\d{2}:\d{2}:\d{2})/);
+  const stamp = clock ? clock[1] + " " : "";
+  if (e.kind === "agent_event") {
+    if (d.tool) {
+      const mark = d.event === "tool_execution_end" ? (d.is_error ? "✗" : "✓") : "→";
+      parts.push(`${mark} ${d.tool}${d.args ? " " + flat(d.args) : ""}${d.duration_ms != null ? ` (${d.duration_ms}ms)` : ""}`);
+      if (d.text) parts.push(flat(d.text));
+      if (d.error) parts.push(`error: ${flat(d.error)}`);
+      if (d.result) parts.push(flat(d.result));
+    } else {
+      if (d.agent) parts.push(d.agent);
+      if (d.event) parts.push(d.event);
+      if (d.text) parts.push(flat(d.text));
+      if (d.error) parts.push(`error: ${flat(d.error)}`);
+    }
+  } else if (e.kind === "progress") {
+    parts.push((d.agent || "agent") + (d.stream === "thinking" ? " (thinking)" : ""));
+    if (d.text) parts.push(flat(d.text));
+  } else {
+    const m = p.message || d.message || (typeof p === "string" ? p : "");
+    if (m) parts.push(flat(m));
+  }
+  return `${stamp}[${e.kind}] ${parts.length ? parts.join(" · ") : (JSON.stringify(p) || "").slice(0, 200)}`;
+}
+
 function paintEvents(runId) {
   const box = $("#events");
   if (!box) return;
-  const evs = (state.events[runId] || []).filter((e) => state.kindFilter === "ALL" || e.kind === state.kindFilter).slice(-500);
-  box.textContent = evs.map((e) => {
-    const d = e.data && typeof e.data === "object" ? e.data : {};
-    const parts = [d.step, d.phase, d.message || (typeof e.data === "string" ? e.data : "")].filter(Boolean);
-    return `[${e.kind}] ${parts.length ? parts.join(" · ") : (JSON.stringify(e.data) || "").slice(0, 200)}`;
-  }).join("\n");
+  const all = state.events[runId] || [];
+  // Only the visible tail matters; filtering the whole (possibly 10k+) array on
+  // every incoming event is what froze the tab during long agent steps.
+  const tail = all.length > 1500 ? all.slice(-1500) : all;
+  const evs = (state.kindFilter === "ALL" ? tail.filter((e) => !isNoiseEvent(e)) : tail.filter((e) => e.kind === state.kindFilter)).slice(-500);
+  box.textContent = evs.map(eventLine).join("\n");
   if (state.autoscroll) box.scrollTop = box.scrollHeight;
+}
+
+// Live runs emit >100 events/s: repaint at most ~8 times/s on the next frame
+// instead of rebuilding the log on every single event.
+let paintPending = false, paintWantedRun = null, paintLastAt = 0;
+function schedulePaint(runId) {
+  paintWantedRun = runId;
+  if (paintPending) return;
+  paintPending = true;
+  const wait = Math.max(0, 120 - (performance.now() - paintLastAt));
+  setTimeout(() => {
+    requestAnimationFrame(() => {
+      paintPending = false;
+      paintLastAt = performance.now();
+      const rid = paintWantedRun;
+      if (!rid || state.runId !== rid) return;
+      if (state.tab === "events") paintEvents(rid);
+      if (state.tab === "overview") paintSteps(rid);
+    });
+  }, wait);
 }
 
 /* ---------- historical events replay (terminal runs) ---------- */
@@ -664,10 +729,11 @@ function followRun(runId, live) {
     const push = (kind, data, lastEventId) => {
       if (typeof data === "string") { try { data = JSON.parse(data); } catch { /* keep raw */ } }
       const n = Number(lastEventId);
-      state.events[runId].push({ kind, data, id: lastEventId && !Number.isNaN(n) ? n : null });
+      const arr = state.events[runId];
+      arr.push({ kind, data, id: lastEventId && !Number.isNaN(n) ? n : null });
+      if (arr.length > 6000) arr.splice(0, arr.length - 5000);
       if (state.runId !== runId) return;
-      if (state.tab === "events") paintEvents(runId);
-      if (state.tab === "overview") paintSteps(runId);
+      schedulePaint(runId);
     };
     const seenIds = new Set((state.events[runId] || []).map((e) => e.id).filter((x) => x != null));
     // Dual-mode: unnamed events (current server, kind in payload) via
@@ -686,7 +752,13 @@ function followRun(runId, live) {
     };
     es.onmessage = (e) => onEvt(e);
     KINDS.forEach((k) => es.addEventListener(k, (e) => onEvt(e, k)));
-    es.onerror = () => { if (es.readyState === 2) showRun(runId, false); };
+    es.onerror = () => {
+      // readyState 0/1 = the browser is retrying by itself; 2 = CLOSED. If a proxy
+      // or the tunnel drops an idle SSE connection while the run is still live,
+      // a one-shot replay (follow=false) would leave the view frozen: re-check the
+      // run and follow again if it is still running.
+      if (es.readyState === 2 && state.runId === runId) showRun(runId, true);
+    };
   } catch {
     state.poller = setInterval(() => { if (!document.hidden && state.runId === runId) showRun(runId, false); }, 5000);
   }
