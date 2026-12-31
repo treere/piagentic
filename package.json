@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.test.json"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.12.0",

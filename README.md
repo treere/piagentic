@@ -11,7 +11,7 @@ worktrees, push/PR, service + dashboard, MCP control server.
 
 ## Setup
 
-Requires Node ≥22 and git. Models/credentials come from your Pi setup
+Requires Node ≥26 and git. Models/credentials come from your Pi setup
 (`~/.pi/agent`, `pi auth`, `models.json`); model strings are `provider/id`.
 
 ```bash
