@@ -6,11 +6,10 @@ The reference setup encodes the whole OpenSpec cycle in the target repo:
 pipeline steps author each artifact with a dedicated agent+skill,
 deterministic Python scripts do the mechanical glue, and a checkpoint
 commit lands the validated artifacts on the base branch before
-implementation starts. Every run goes through authoring and archives its
-own change at the end; there is no apply/chore bypass (a downstream
-variant gates authoring on `kind != "chore"`, but the template keeps the
-cycle unconditional). Failed runs park the unfinished change under
-`factory/parked/` via the `on_failure` hook so the next run is not blocked.
+implementation starts. Feature runs (`kind != "chore"`) go through
+authoring; apply/chore runs skip it. Failed runs park the unfinished
+change under `factory/parked/` via the `on_failure` hook so the next run
+is not blocked.
 
 piagentic today can express all of this — the downstream pipeline runs
 on piagentic unmodified — but the setup must be recreated by hand in
@@ -53,10 +52,8 @@ stay out of the template and are documented as customization points.
 Assumption: target repos have `python3`, as the reference setup does.
 
 ### Pipeline shape
-Authoring steps run unconditionally on every run (the active-change
-guard also runs first on every run, which is consistent with
-archive-at-end plus park-on-failure keeping the workspace clean); each
-authoring agent retries its own step; `check-specs` retries back to `author-specs`;
+Authoring steps run only when `kind != "chore"`; each authoring agent
+retries its own step; `check-specs` retries back to `author-specs`;
 `verify-author` runs `openspec validate --all --strict` and retries to
 author-specs on failure, so malformed artifacts self-heal instead of
 failing the run. After `checkpoint`, the normal plan → implement →

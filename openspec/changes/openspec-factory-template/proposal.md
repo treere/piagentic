@@ -22,11 +22,10 @@ already works as a plain skill: it needs no pipeline structure.
 - New opt-in scaffold: `piagentic init --openspec` writes a complete
   OpenSpec-factory setup into the target repo:
   - `.piagentic/pipeline.toml` — authoring phases (proposal → specs →
-    merge/check → design → tasks → artifacts check → `openspec validate`),
-    a checkpoint commit of the artifacts, then plan → implement →
-    verify (incl. OpenSpec validation) → tick-tasks → integrate →
-    archive steps. Every run goes through the full cycle; there is no
-    kind-based bypass.
+    merge/check → design → tasks → artifacts check → `openspec validate`)
+    gated to non-`chore` runs, a checkpoint commit of the artifacts,
+    then plan → implement → verify (incl. OpenSpec validation) →
+    tick-tasks → integrate → archive steps.
   - `.piagentic/agents/*.md` — per-phase agent prompts (proposal,
     specs, design, tasks writers, planner, coder), generalized from the
     proven downstream versions.
