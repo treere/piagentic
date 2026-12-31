@@ -75,6 +75,31 @@ they continue on the temp branch and the integrator fast-forwards your
 branch onto it (if your branch moved meanwhile, integration fails
 cleanly with the temp branch preserved for a manual merge).
 
+## Agent-side MCP servers (opt-in)
+
+Declare servers in the pipeline TOML and attach them per agent:
+
+```toml
+[mcp.servers.github]
+command = "docker"
+args = ["run", "-i", "--rm", "ghcr.io/github/github-mcp-server", "stdio"]
+
+[[agents]]
+name = "coder"
+role = "coder"
+mcp = ["github"]
+```
+
+Stdio (`command`/`args`/`env`/`cwd`) and streamable HTTP (`url`/`headers`)
+servers are supported. Only pipeline-declared servers connect — the
+user's global Pi `mcp.json` servers are never inherited into factory
+sessions. A server that fails to start degrades to a warning event and
+the run continues without its tools. Trust note: a repo's MCP servers
+run its commands — serving untrusted checkouts means trusting their
+server definitions like their code. The TOML `tools` allowlist per
+server is parsed but not yet enforced (all tools of an attached server
+are exposed).
+
 Known deviations from `../agentic` (see
 `openspec/changes/archive/2026-12-31-pi-embedded-factory-port/`): no
 heuristic no-model fallback (fails loudly), coder uses Pi native
