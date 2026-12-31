@@ -58,3 +58,18 @@ An answer MAY carry free text alongside its decision; the text SHALL be recorded
 #### Scenario: Feedback changes the implementation
 - **WHEN** a human approves a gate with text "use the existing helper instead"
 - **THEN** the resumed run's coder brief contains that text and the approval event records it
+
+### Requirement: Consent before implementation
+A gate placed on the first implementation step SHALL let a human review the authored OpenSpec artifacts (proposal, spec deltas, design, tasks) and the plan before any application code is written; the human SHALL be able to approve, request revisions, or reject, and a revision request SHALL re-run authoring with the human's text as feedback and ask again, bounded by the run iteration budget.
+
+#### Scenario: Human consents to the authored proposal
+- **WHEN** the model has authored and checkpointed the change artifacts and the human approves at the implement gate
+- **THEN** the implementation step executes and the authorized artifacts are the ones implemented
+
+#### Scenario: Human requests a revised proposal
+- **WHEN** the human answers `revise` with text at the implement gate
+- **THEN** authoring re-runs from the gate's revise target with that text in the authoring brief, artifacts are re-validated and re-checkpointed, and the gate is asked again instead of implementing
+
+#### Scenario: Human rejects the proposal
+- **WHEN** the human answers `reject` at the implement gate
+- **THEN** no application code is written, the run ends FAILED naming the gate, and the checkpointed artifacts remain on the reported branch for manual recovery

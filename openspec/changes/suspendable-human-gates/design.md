@@ -29,7 +29,8 @@ Replace `approve?: (runId, step) => Promise<boolean>` with
 `GateRequest = { step, kind: "approval" | "stall", prompt?, context }`
 where context carries the snapshot the human needs (plan summary, last
 test report tail, review verdict, changed files + diff stat).
-`GateAnswer = { decision: "approve" | "reject", text?: string }`.
+`GateAnswer = { decision: "approve" | "revise" | "reject", text?: string }`
+(`revise` is only meaningful on gates configured with a revise target).
 The CLI supplies a blocking stdin implementation; the executor supplies
 one that persists the gate and returns the suspend signal immediately.
 Stall escalation reuses the same path (kind `stall`).
@@ -68,10 +69,34 @@ that workspace stay queued) — v1 documented limitation, no stash tricks.
   `run_resumed`), then execute the gated step. Answer text is stored on
   the run context and injected into the coder brief (and planner brief
   on later retries) as `human_feedback`; stall approvals reset the
-  failure streak as today; reject fails the run naming the gated step.
+  failure streak as today; reject fails the run naming the gated step;
+  `revise` instead resumes at the gate's `gate_revise_from` step (see
+  Consent gate below) with the text as authoring feedback.
 
 Cancel while suspended: mark `CANCELLED`, report the checkpoint branch
 in the run record; no workspace action needed (already clean).
+
+### Consent gate after authoring (primary use case)
+The motivating flow is an OpenSpec-authoring pipeline: author steps
+write proposal/specs/design/tasks, `verify-author` validates them, and a
+checkpoint commits the artifacts — then the run suspends at a gate
+placed on the first implementation step (conventionally `implement`, so
+the human also sees the planner's plan) before any application code is
+written. Answer semantics at such a gate:
+
+- `approve` (+ optional text): execute the gated step; text joins the
+  coder brief as feedback.
+- `revise` (+ text): jump back to the gate's `revise_from` step
+  (default: the first authoring step, e.g. `author-proposal`) with the
+  human text injected into the authoring briefs; authoring, validation
+  and checkpoint re-run, then the gate is asked again. Each revise loop
+  increments the run iteration counter, so `max_iterations` bounds the
+  conversation.
+- `reject`: fail the run naming the gate, checkpoint branch reported.
+
+This turns the gate from a yes/no blocker into the human-in-the-loop
+review point of the OpenSpec cycle: the model writes, the human
+consents or redirects, other runs proceed meanwhile.
 
 ### Persistence shape
 No new tables: extend the JSON payload of the run record with
@@ -84,8 +109,10 @@ suspended runs are listed with their gate object and overdue flag.
 
 ### Step config
 `StepDef` gains `gate: boolean`, `gate_prompt: string`,
-`gate_timeout: number`, `gate_on_timeout: "abort" | "approve"`, parsed
-and validated in `config.ts` (timeout >= 0, policy enum). Orchestrator
+`gate_timeout: number`, `gate_on_timeout: "abort" | "approve"` and
+`gate_revise_from: string` (step name to jump to on a `revise` answer),
+parsed and validated in `config.ts` (timeout >= 0, policy enum,
+revise target must name an existing step). Orchestrator
 checks `step.gate` before executing any step; `uses = "approval"` is
 normalized to a gate-only step. `skip_approvals` resolves gates
 immediately (recorded auto-approval) exactly as today, without suspending.

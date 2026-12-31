@@ -1,13 +1,14 @@
 # Tasks: suspendable-human-gates
 
 ## 1. Config + types
-- [ ] `src/config.ts`: StepDef gains `gate`, `gate_prompt`, `gate_timeout`, `gate_on_timeout` (validated: timeout >= 0, policy abort|approve); `uses = "approval"` normalized off `gate` in parse
+- [ ] `src/config.ts`: StepDef gains `gate`, `gate_prompt`, `gate_timeout`, `gate_on_timeout`, `gate_revise_from` (validated: timeout >= 0, policy abort|approve, revise target names an existing step); `uses = "approval"` normalized off `gate` in parse
 - [ ] `src/models.ts`: outcome union gains `SUSPENDED`; GateRequest/GateAnswer/GateState/ResumeState types
 
 ## 2. Orchestrator: suspendable gates
 - [ ] Replace `approve` callback with `humanGate` (GateRequest → GateAnswer | SuspendSignal); gate check before any gated step; stall escalation uses kind "stall"; `skip_approvals` auto-approves without suspending
 - [ ] Suspend path: snapshot resume state (step index, iterations, phaseHistory, plan, testReport, review, tokensUsed, capped contextPack, recent attempts), checkpoint commit via git helpers, geometry release (worktree remove / checkout original branch; commit_to_base stays reserved), emit gate_requested + run_suspended, return SUSPENDED result; emit checkpoint info in events
 - [ ] Resume entry: `runTask(..., { resume })` restores geometry from checkpoint (checkout branch / recreate worktree at checkpoint commit), skips steps before stored index, injects stored human feedback into coder/planner briefs, emits run_resumed; reject at gate fails naming the step; timeout policy applied by caller-provided answer resolution
+- [ ] Consent gate flow: `revise` answer resumes at `gate_revise_from` (default first authoring step) with feedback in authoring briefs, increments iterations, re-runs authoring/validation/checkpoint and re-asks the gate; approve executes the gated (implement) step
 - [ ] Cancel safety: abort during gate wait (CLI blocking mode) unchanged; suspended runs need no workspace action on cancel
 
 ## 3. Executor + store: durable suspended runs
@@ -27,6 +28,7 @@
 - [ ] Executor/store: suspended run survives "restart" (new Executor over same store file), answer resumes it; cancel while suspended; lazy timeout abort and auto-approve paths
 - [ ] Service contract: /answer 404/409, /approve alias compat, gate object shape in payloads
 - [ ] Regression: skip_approvals never suspends; stall gate suspends with kind stall and approve resets streak; commit_to_base suspend keeps workspace reserved
+- [ ] Consent scenario: authoring steps write artifacts, gate on implement suspends before any code change; revise with text re-authors (feedback visible in author brief) and re-asks; approve then implements; reject fails without implementing
 
 ## 6. Docs + spec
 - [ ] Delta specs (this change): human-approval-gates MODIFIED (suspend/resume, feedback text, persisted deadlines, gate config), service-api MODIFIED (answer endpoint + gate payload)

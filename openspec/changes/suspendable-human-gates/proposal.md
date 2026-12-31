@@ -11,6 +11,13 @@ Long-running factory usage (overnight runs, LAN/phone dashboard) makes
 this painful: the expensive resource (a human) is the slowest, yet the
 pipeline reserves everything else around it.
 
+The motivating use case: the model authors an OpenSpec proposal (and
+specs/design/tasks) autonomously, but must **not start implementing
+without the human's consent**. The run should suspend right after
+authoring/checkpoint, free capacity for other work, and let the human
+approve, ask for revisions (re-author with feedback), or reject — from
+the dashboard, phone included — whenever they get to it.
+
 ## What Changes
 
 - Human gates become **suspendable**: at a gate the run persists its
@@ -18,12 +25,16 @@ pipeline reserves everything else around it.
   and the workspace lock, and ends its turn as `SUSPENDED` (status
   `AWAITING_HUMAN`). Other runs — same workspace included — proceed.
 - **Resume with feedback**: a human answers via
-  `POST /runs/{id}/answer` with a decision (`approve` / `reject`) and
-  optional free text. The answer is recorded as an event, the run is
-  re-enqueued, workspace state is restored from the checkpoint, and
-  execution continues at the gated step with the text injected into the
-  coder brief (approve), ignored-but-recorded, or failing the run
-  (reject). Existing `POST /runs/{id}/approve` keeps working as an alias.
+  `POST /runs/{id}/answer` with a decision (`approve` / `revise` /
+  `reject`) and optional free text. The answer is recorded as an event,
+  the run is re-enqueued, workspace state is restored from the checkpoint,
+  and execution continues: approve executes the gated step with the text
+  injected into the coder brief; revise jumps back to the authoring
+  step configured on the gate (default: the first authoring step) with
+  the text as authoring feedback, re-validates and re-checkpoints, then
+  asks again (bounded by the iteration budget); reject fails the run
+  naming the gated step. Existing `POST /runs/{id}/approve` keeps
+  working as an alias for approve/reject.
 - **Durable gates**: gate state (step, prompt, deadline, checkpoint,
   accumulated plan/test/review/iterations) lives in the store, survives
   restarts, and is visible in run payloads (`awaiting_approval` becomes a
