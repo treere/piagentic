@@ -147,19 +147,6 @@ export class RunStore {
   }
 }
 
-/** Bounded digest of recent terminal runs for a workspace ≤ ~2k chars, redacted. Injected into planner/coder, never reviewer. */
-export function memoryDigest(store: RunStore, workspace: string, limit = 5): string {
-  const runs = store.listRuns(workspace, 50)
-    .filter((r) => ["DONE", "FAILED", "CANCELLED"].includes(r.result.outcome))
-    .slice(0, limit);
-  if (!runs.length) return "";
-  const lines = runs.map((r) => {
-    const d = r.result.finishedAt || r.result.startedAt;
-    const fail = r.result.error ? ` — ${r.result.error}` : "";
-    return `${d} [${r.result.outcome}] ${r.result.task.slice(0, 120)}${fail}`;
-  });
-  return redactSecrets(lines.join("\n")).slice(0, 2000);
-}
 
 export interface Stats {
   total: number; done: number; failed: number; cancelled: number;

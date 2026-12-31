@@ -1,7 +1,7 @@
 import { emptyResult, type GateState, type ResumeState, type RunConfig } from "./models.js";
 import { runTask, SUSPEND_GATE, type GateAnswer, type RunEvent } from "./orchestrator.js";
 import type { SessionFactory } from "./agent-session.js";
-import { RunStore, memoryDigest, type RunRecord, type StoredRequest } from "./store.js";
+import { RunStore, type RunRecord, type StoredRequest } from "./store.js";
 import { resolvePipeline } from "./config.js";
 import { redactSecrets } from "./util.js";
 import { loadDotEnv } from "./api.js";
@@ -252,7 +252,6 @@ export class Executor {
         sessionFactory: this.sessionFactory,
         signal: controller.signal,
         env: loadDotEnv(req.workspaceDir),
-        memoryDigest: memoryDigest(this.store, req.workspaceDir),
         onEvent: (e) => onEvent({ ...e, runId }),
         resume: rec0.resume ?? undefined,
         humanGate: async (gateReq) => {

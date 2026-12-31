@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { RunConfig, RunResult } from "./models.js";
 import { runTask, type RunEvent, type RunOptions } from "./orchestrator.js";
 import { resolvePipeline } from "./config.js";
-import { RunStore, memoryDigest, type RunRecord } from "./store.js";
+import { RunStore, type RunRecord } from "./store.js";
 import type { SessionFactory } from "./agent-session.js";
 
 export function loadDotEnv(dir: string): Record<string, string> {
@@ -28,7 +28,6 @@ export interface RunTaskOptions {
   resume?: RunOptions["resume"];
   signal?: AbortSignal;
   onEvent?: (e: RunEvent) => void;
-  useMemory?: boolean;
 }
 
 /** Core entry point (mirrors the original dev-swarm run_task). */
@@ -37,14 +36,12 @@ export async function runTaskEntry(task: string, workspaceDir: string, config: R
   const env = loadDotEnv(workspaceDir);
   let store: RunStore | null = null;
   if (opts.storePath) store = new RunStore(opts.storePath);
-  const digest = store && opts.useMemory !== false ? memoryDigest(store, workspaceDir) : "";
   let result: RunResult;
   try {
     result = await runTask(task, workspaceDir, config, {
       pipeline,
       sessionFactory: opts.sessionFactory,
       env,
-      memoryDigest: digest,
       approve: opts.approve,
       humanGate: opts.humanGate,
       resume: opts.resume,

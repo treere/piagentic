@@ -65,7 +65,6 @@ export interface RunOptions {
   humanGate?: HumanGateFn;
   /** @deprecated legacy boolean approver; mapped onto humanGate. */
   approve?: (runId: string, stepName: string) => Promise<boolean>;
-  memoryDigest?: string;
   env?: Record<string, string>;
   /** Resume a previously suspended run from its persisted state. */
   resume?: ResumeState;
@@ -433,7 +432,6 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
       const parts = [`Task: ${task}`];
       if (result.plan) parts.push(`Plan: ${result.plan.summary}\nSteps: ${result.plan.steps.join("; ")}`);
       if (contextPack) parts.push(`Context pack:\n${contextPack}`);
-      if (opts.memoryDigest) parts.push(`Memory from previous runs:\n${opts.memoryDigest}`);
       if (humanFeedback) parts.push(`Human feedback (resumed from a suspended gate): ${humanFeedback}`);
       if (lastFailureLine) parts.push(`Latest failure: ${lastFailureLine}`);
       if (result.review && !result.review.approved) {
@@ -592,7 +590,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
       let text = "";
       if (agent.role === "planner") {
         const kind = config.taskKind === "auto" ? classifyTask(task) : config.taskKind;
-        const prompt = `Plan this task in the workspace. Task: ${task}\nSuggested kind: ${kind}\n${opts.memoryDigest ? `Memory from previous runs:\n${opts.memoryDigest}\n` : ""}${humanFeedback ? `Human feedback (from a suspended gate): ${humanFeedback}\n` : ""}Inspect the repo with your read tools if needed. JSON schema: {"summary": string, "kind": "${kind}", "steps": string[], "files_to_touch": string[], "verify_plan": string[]}${jsonInstruction}`;
+        const prompt = `Plan this task in the workspace. Task: ${task}\nSuggested kind: ${kind}\n${humanFeedback ? `Human feedback (from a suspended gate): ${humanFeedback}\n` : ""}Inspect the repo with your read tools if needed. JSON schema: {"summary": string, "kind": "${kind}", "steps": string[], "files_to_touch": string[], "verify_plan": string[]}${jsonInstruction}`;
         await askEvacuating(prompt);
         text = session.lastText();
         const obj = capturedObj() ?? parseJsonObject(text);
