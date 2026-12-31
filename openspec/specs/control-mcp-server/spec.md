@@ -39,33 +39,12 @@ The system SHALL run as an MCP server over stdio when launched without transport
 - **WHEN** an MCP client starts the server command with allowed roots
 - **THEN** tools become available without any separately running HTTP service
 
-### Requirement: Expose read resources for projects and runs
-The system SHALL expose read-only MCP resources for the project list, a project's runs, a run record, and a run's event tail, mirroring the corresponding tool reads.
-
-#### Scenario: Client reads a run as a resource
-- **WHEN** a client reads the run resource for a known id
-- **THEN** it receives the same record payload as the status tool
-
-### Requirement: MCP submit accepts a task kind override
-The `run_submit` tool SHALL accept an optional `task_kind` argument with the same values and default as the HTTP field.
-
-#### Scenario: MCP client forces a kind
-- **WHEN** an MCP client submits with `task_kind = "refactor"`
-- **THEN** the run routes steps as refactor regardless of planner output
-
 ### Requirement: Inspect project memory over MCP
 The MCP control server SHALL provide a `memory_list` tool returning a workspace's memory entries (newest first, bounded), erroring for unknown projects. It SHALL NOT expose other workspaces' entries.
 
 #### Scenario: Client reads memory
 - **WHEN** an MCP client lists memory for a known project
 - **THEN** it receives that project's entries only
-
-### Requirement: MCP submit accepts pipeline_name
-The `run_submit` tool SHALL accept an optional `pipeline_name` argument with the same validation and resolution as the HTTP field.
-
-#### Scenario: MCP client selects a workflow
-- **WHEN** an MCP client submits with `pipeline_name = "review-only"`
-- **THEN** the review-only pipeline runs and its source is recorded
 
 ### Requirement: MCP queue listing and queued cancel
 The MCP server SHALL provide `queue_list`, and run cancellation SHALL handle queued runs (removal) distinctly from running ones.

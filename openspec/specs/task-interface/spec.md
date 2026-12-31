@@ -65,23 +65,12 @@ The system SHALL provide an `init` command writing a commented starter `devswarm
 - **WHEN** a foreground run reaches a gate and the operator answers approve
 - **THEN** the gated step proceeds in the same invocation
 
-### Requirement: Approve a service run from the CLI
-The system SHALL provide `dev-swarm approve <run_id>` (with a reject option) against a running service, honouring `DEV_SWARM_TOKEN` like other client commands.
-
-#### Scenario: Approve from another terminal
-- **WHEN** an operator runs the approve command for a waiting run
-- **THEN** that run's gate resolves with the chosen decision
-
 ### Requirement: Launch the MCP control server from the CLI
-The system SHALL provide a `mcp` subcommand (and a `dev-swarm-mcp` console script) accepting `--db`, repeatable `--allowed-root`, optional `--config`, and transport selection (`--transport stdio|http`, `--host`, `--port`), starting the control MCP server with those settings.
+The system SHALL provide an `mcp` subcommand (and a `piagentic-mcp` entry point) accepting `--db` and repeatable `--allowed-root`, starting the control MCP server on stdio; transport selection is available on the standalone entry point.
 
 #### Scenario: Operator launches stdio server for a client
 - **WHEN** an operator or MCP client runs the mcp command with an allowed root
 - **THEN** the server starts on stdio ready for tool calls
-
-#### Scenario: MCP dependency missing
-- **WHEN** the `mcp` package is unavailable
-- **THEN** the command exits non-zero with an install hint instead of a traceback
 
 ### Requirement: Non-loopback serve requires a token
 The `serve` command SHALL refuse a non-loopback `--host` unless `DEV_SWARM_TOKEN` is set. Loopback binds are unchanged. `--workers` SHALL size the executor pool.
