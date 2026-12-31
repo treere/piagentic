@@ -76,14 +76,17 @@ branch onto it (if your branch moved meanwhile, integration fails
 cleanly with the temp branch preserved for a manual merge).
 
 Known deviations from `../agentic` (see
-`openspec/changes/pi-embedded-factory-port/`): no heuristic no-model
-fallback (fails loudly), coder uses Pi native edit/write under a guard
-extension instead of atomic patches, compaction is Pi-native.
+`openspec/changes/archive/2026-12-31-pi-embedded-factory-port/`): no
+heuristic no-model fallback (fails loudly), coder uses Pi native
+edit/write under a guard extension instead of atomic patches,
+compaction is Pi-native. The living spec baseline is in
+`openspec/specs/`; completed changes are under
+`openspec/changes/archive/`.
 
 ## Development
 
 ```bash
 npm run typecheck
-npm test        # config + factory e2e with fake Pi sessions (offline)
+npm test        # config, store, factory e2e & suspend/resume with fake Pi sessions (offline)
 npm run build
 ```
