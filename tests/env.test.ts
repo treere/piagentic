@@ -1,13 +1,13 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { afterEach, describe, expect, it } from "vitest";
+import type { SessionFactory } from "../src/agent-session.js";
 import { loadDotEnv } from "../src/api.js";
 import { Executor } from "../src/executor.js";
-import { RunStore } from "../src/store.js";
 import { DEFAULT_RUN_CONFIG } from "../src/models.js";
-import type { SessionFactory } from "../src/agent-session.js";
+import { RunStore } from "../src/store.js";
 
 const FLAG = "PIAGENTIC_TEST_FLAG_XYZ";
 const origCwd = process.cwd();
@@ -21,7 +21,8 @@ afterEach(() => {
 
 function makeRepo(envContent: string | null): string {
   const dir = mkdtempSync(join(tmpdir(), "piagentic-env-"));
-  const g = (...a: string[]) => spawnSync("git", a, { cwd: dir, encoding: "utf8" });
+  const g = (...a: string[]) =>
+    spawnSync("git", a, { cwd: dir, encoding: "utf8" });
   g("init", "-b", "main");
   g("config", "user.email", "t@example.com");
   g("config", "user.name", "Tester");
@@ -61,11 +62,16 @@ const noSession: SessionFactory = async () => {
   throw new Error("command-only pipeline must not create sessions");
 };
 
-async function waitForStatus(store: RunStore, id: string, status: string): Promise<void> {
+async function waitForStatus(
+  store: RunStore,
+  id: string,
+  status: string,
+): Promise<void> {
   const t0 = Date.now();
   for (;;) {
     if (store.getRun(id)?.status === status) return;
-    if (Date.now() - t0 > 20000) throw new Error(`run ${id} never reached ${status}`);
+    if (Date.now() - t0 > 20000)
+      throw new Error(`run ${id} never reached ${status}`);
     await new Promise((r) => setTimeout(r, 50));
   }
 }
@@ -95,7 +101,12 @@ describe("workspace .env per run (executor/service path)", () => {
     const cfgPath = commitPipeline(repo, pipelineFor("from-env-file"));
     const store = new RunStore(`${repo}-runs.db`);
     const exec = new Executor(store, noSession, 2, cfgPath);
-    const rec = exec.submit({ task: "check env", workspaceDir: repo, config: { ...DEFAULT_RUN_CONFIG }, configPath: cfgPath });
+    const rec = exec.submit({
+      task: "check env",
+      workspaceDir: repo,
+      config: { ...DEFAULT_RUN_CONFIG },
+      configPath: cfgPath,
+    });
     await waitForStatus(store, rec.result.runId, "DONE");
     store.close();
   }, 60000);
@@ -106,7 +117,12 @@ describe("workspace .env per run (executor/service path)", () => {
     const cfgPath = commitPipeline(repo, pipelineFor("from-real-env"));
     const store = new RunStore(`${repo}-runs.db`);
     const exec = new Executor(store, noSession, 2, cfgPath);
-    const rec = exec.submit({ task: "check env", workspaceDir: repo, config: { ...DEFAULT_RUN_CONFIG }, configPath: cfgPath });
+    const rec = exec.submit({
+      task: "check env",
+      workspaceDir: repo,
+      config: { ...DEFAULT_RUN_CONFIG },
+      configPath: cfgPath,
+    });
     await waitForStatus(store, rec.result.runId, "DONE");
     store.close();
   }, 60000);
@@ -119,9 +135,19 @@ describe("workspace .env per run (executor/service path)", () => {
     const cfgB = commitPipeline(repoB, pipelineFor("value-b"));
     const store = new RunStore(`${repoA}-runs.db`);
     const exec = new Executor(store, noSession, 2, null);
-    const ra = exec.submit({ task: "check a", workspaceDir: repoA, config: { ...DEFAULT_RUN_CONFIG }, configPath: cfgA });
+    const ra = exec.submit({
+      task: "check a",
+      workspaceDir: repoA,
+      config: { ...DEFAULT_RUN_CONFIG },
+      configPath: cfgA,
+    });
     await waitForStatus(store, ra.result.runId, "DONE");
-    const rb = exec.submit({ task: "check b", workspaceDir: repoB, config: { ...DEFAULT_RUN_CONFIG }, configPath: cfgB });
+    const rb = exec.submit({
+      task: "check b",
+      workspaceDir: repoB,
+      config: { ...DEFAULT_RUN_CONFIG },
+      configPath: cfgB,
+    });
     await waitForStatus(store, rb.result.runId, "DONE");
     expect(process.env[FLAG]).toBeUndefined();
     store.close();

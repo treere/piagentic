@@ -1,16 +1,27 @@
-import { emptyResult, type GateState, type ResumeState, type RunConfig } from "./models.js";
-import { runTask, SUSPEND_GATE, type GateAnswer, type RunEvent } from "./orchestrator.js";
 import type { SessionFactory } from "./agent-session.js";
-import { RunStore, type RunRecord, type StoredRequest } from "./store.js";
-import { resolvePipeline } from "./config.js";
-import { redactSecrets } from "./util.js";
 import { loadDotEnv } from "./api.js";
+import { resolvePipeline } from "./config.js";
+import {
+  emptyResult,
+  type GateState,
+  type ResumeState,
+  type RunConfig,
+} from "./models.js";
+import {
+  type GateAnswer,
+  type RunEvent,
+  runTask,
+  SUSPEND_GATE,
+} from "./orchestrator.js";
+import type { RunRecord, RunStore, StoredRequest } from "./store.js";
+import { redactSecrets } from "./util.js";
 
 interface ActiveRun {
   controller: AbortController;
 }
 
-export type AnswerApplied = "approve" | "revise" | "rejected" | "timeout-abort" | "timeout-auto-approve";
+export type AnswerApplied =
+  "approve" | "revise" | "rejected" | "timeout-abort" | "timeout-auto-approve";
 
 export class Executor {
   private queues = new Map<string, string[]>(); // workspace -> runIds FIFO
@@ -25,12 +36,33 @@ export class Executor {
     private defaultConfigPath: string | null = null,
   ) {}
 
-  onEvent(cb: (e: RunEvent) => void): () => void { this.listeners.add(cb); return () => { this.listeners.delete(cb); }; }
-  private emit(e: RunEvent) { for (const cb of this.listeners) { try { cb(e); } catch { /* ignore */ } } }
+  onEvent(cb: (e: RunEvent) => void): () => void {
+    this.listeners.add(cb);
+    return () => {
+      this.listeners.delete(cb);
+    };
+  }
+  private emit(e: RunEvent) {
+    for (const cb of this.listeners) {
+      try {
+        cb(e);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
 
-  isActive(runId: string): boolean { return this.active.has(runId); }
-  activeCount(): number { return this.active.size; }
-  queuedCount(): number { let n = 0; for (const q of this.queues.values()) n += q.length; return n; }
+  isActive(runId: string): boolean {
+    return this.active.has(runId);
+  }
+  activeCount(): number {
+    return this.active.size;
+  }
+  queuedCount(): number {
+    let n = 0;
+    for (const q of this.queues.values()) n += q.length;
+    return n;
+  }
 
   /** Re-enqueue persisted queued runs after restart; running ones were marked INTERRUPTED by caller. */
   restoreQueue(): void {
@@ -45,7 +77,12 @@ export class Executor {
 
   submit(req: StoredRequest): RunRecord {
     const result = emptyResult(req.task, req.workspaceDir);
-    const rec: RunRecord = { result, request: req, status: "queued", promoted: false };
+    const rec: RunRecord = {
+      result,
+      request: req,
+      status: "queued",
+      promoted: false,
+    };
     this.store.upsertRun(rec);
     const q = this.queues.get(req.workspaceDir) ?? [];
     q.push(result.runId);
@@ -65,15 +102,33 @@ export class Executor {
   promote(runId: string): boolean {
     for (const [ws, q] of this.queues) {
       const i = q.indexOf(runId);
-      if (i >= 0) { q.splice(i, 1); q.unshift(runId); this.queues.set(ws, q); this.pump(ws); return true; }
+      if (i >= 0) {
+        q.splice(i, 1);
+        q.unshift(runId);
+        this.queues.set(ws, q);
+        this.pump(ws);
+        return true;
+      }
     }
     return false;
   }
 
-  updateQueued(runId: string, patch: { task?: string; workspaceDir?: string; config?: Partial<RunConfig>; configPath?: string | null }): RunRecord | null {
+  updateQueued(
+    runId: string,
+    patch: {
+      task?: string;
+      workspaceDir?: string;
+      config?: Partial<RunConfig>;
+      configPath?: string | null;
+    },
+  ): RunRecord | null {
     const rec = this.store.getRun(runId);
-    if (!rec || rec.status !== "queued" || !rec.request) return null;
-    rec.request = { ...rec.request, ...patch, config: { ...rec.request.config, ...(patch.config ?? {}) } };
+    if (rec?.status !== "queued" || !rec?.request) return null;
+    rec.request = {
+      ...rec.request,
+      ...patch,
+      config: { ...rec.request.config, ...(patch.config ?? {}) },
+    };
     rec.result.task = rec.request.task;
     this.store.upsertRun(rec);
     return rec;
@@ -90,23 +145,35 @@ export class Executor {
       suspended.result.finishedAt = new Date().toISOString();
       suspended.result.suspension = null;
       this.store.upsertRun(suspended);
-      const e: RunEvent = { runId, ts: new Date().toISOString(), kind: "cancelled", message: "cancelled while suspended" };
+      const e: RunEvent = {
+        runId,
+        ts: new Date().toISOString(),
+        kind: "cancelled",
+        message: "cancelled while suspended",
+      };
       this.store.addEvent(e);
       this.emit(e);
       this.pump(suspended.result.workspaceDir);
       return true;
     }
     const a = this.active.get(runId);
-    if (a) { a.controller.abort(); return true; }
+    if (a) {
+      a.controller.abort();
+      return true;
+    }
     // queued: remove from queue and mark cancelled
     for (const [ws, q] of this.queues) {
       const i = q.indexOf(runId);
       if (i >= 0) {
-        q.splice(i, 1); this.queues.set(ws, q);
+        q.splice(i, 1);
+        this.queues.set(ws, q);
         const rec = this.store.getRun(runId);
         if (rec) {
-          rec.status = "CANCELLED"; rec.result.outcome = "CANCELLED"; rec.result.phase = "cancelled";
-          rec.result.error = "cancelled while queued"; rec.result.finishedAt = new Date().toISOString();
+          rec.status = "CANCELLED";
+          rec.result.outcome = "CANCELLED";
+          rec.result.phase = "cancelled";
+          rec.result.error = "cancelled while queued";
+          rec.result.finishedAt = new Date().toISOString();
           this.store.upsertRun(rec);
         }
         return true;
@@ -117,7 +184,9 @@ export class Executor {
 
   pendingApproval(runId: string): GateState | null {
     const rec = this.store.getRun(runId);
-    return rec?.status === "AWAITING_HUMAN" ? rec.result.suspension?.gate ?? null : null;
+    return rec?.status === "AWAITING_HUMAN"
+      ? (rec.result.suspension?.gate ?? null)
+      : null;
   }
 
   /** Backwards-compatible boolean approve (delegates to answer()). */
@@ -131,14 +200,34 @@ export class Executor {
    * fails the run (reject / timeout-abort) or re-enqueues it at the front
    * of its workspace queue with adjusted resume state.
    */
-  answer(runId: string, ans: GateAnswer): { ok: boolean; applied?: AnswerApplied } {
+  answer(
+    runId: string,
+    ans: GateAnswer,
+  ): { ok: boolean; applied?: AnswerApplied } {
     const rec = this.store.getRun(runId);
     const susp = rec?.result.suspension;
-    if (!rec || rec.status !== "AWAITING_HUMAN" || !susp?.gate || !susp.resume || !rec.request) return { ok: false };
+    if (
+      rec?.status !== "AWAITING_HUMAN" ||
+      !susp?.gate ||
+      !susp.resume ||
+      !rec?.request
+    )
+      return { ok: false };
     const gate = susp.gate;
     const ws = rec.result.workspaceDir;
-    const emitEv = (kind: string, message: string, data?: Record<string, unknown>) => {
-      const e: RunEvent = { runId, ts: new Date().toISOString(), kind, step: gate.step, message, data: { step: gate.step, ...(data ?? {}) } };
+    const emitEv = (
+      kind: string,
+      message: string,
+      data?: Record<string, unknown>,
+    ) => {
+      const e: RunEvent = {
+        runId,
+        ts: new Date().toISOString(),
+        kind,
+        step: gate.step,
+        message,
+        data: { step: gate.step, ...(data ?? {}) },
+      };
       this.store.addEvent(e);
       this.emit(e);
     };
@@ -154,22 +243,34 @@ export class Executor {
     };
 
     let decision = ans.decision;
-    let applied: AnswerApplied = ans.decision === "reject" ? "rejected" : ans.decision;
+    let applied: AnswerApplied =
+      ans.decision === "reject" ? "rejected" : ans.decision;
     if (gate.deadlineAt && Date.now() > Date.parse(gate.deadlineAt)) {
       if (gate.timeoutPolicy === "abort") {
-        emitEv("approval_timeout", `gate timed out at step '${gate.step}'`, { decision: "reject" });
+        emitEv("approval_timeout", `gate timed out at step '${gate.step}'`, {
+          decision: "reject",
+        });
         finishFailed(`approval timeout at gate '${gate.step}'`);
         return { ok: true, applied: "timeout-abort" };
       }
       decision = "approve";
       applied = "timeout-auto-approve";
-      emitEv("approval_granted", "auto-approved on gate timeout", { decision: "approve", auto: true });
+      emitEv("approval_granted", "auto-approved on gate timeout", {
+        decision: "approve",
+        auto: true,
+      });
     } else if (decision === "reject") {
-      emitEv("approval_rejected", ans.text ?? "rejected", { decision: "reject", text: ans.text ? redactSecrets(ans.text) : undefined });
+      emitEv("approval_rejected", ans.text ?? "rejected", {
+        decision: "reject",
+        text: ans.text ? redactSecrets(ans.text) : undefined,
+      });
       finishFailed(`gate rejected at step '${gate.step}'`);
       return { ok: true, applied: "rejected" };
     } else {
-      emitEv("approval_granted", ans.text ?? "approved", { decision, text: ans.text ? redactSecrets(ans.text) : undefined });
+      emitEv("approval_granted", ans.text ?? "approved", {
+        decision,
+        text: ans.text ? redactSecrets(ans.text) : undefined,
+      });
     }
 
     const resume: ResumeState = { ...susp.resume };
@@ -177,11 +278,22 @@ export class Executor {
     if (decision === "revise") {
       let target = gate.stepIndex;
       try {
-        const pipeline = resolvePipeline(ws, this.defaultConfigPath ?? rec.request.configPath, rec.request.config.pipelineName);
-        const byName = gate.reviseFrom ? pipeline.steps.findIndex((s) => s.name === gate.reviseFrom) : -1;
-        const authorIdx = pipeline.steps.findIndex((s) => s.name === "author-proposal");
-        target = byName >= 0 ? byName : authorIdx >= 0 ? authorIdx : gate.stepIndex;
-      } catch { /* keep the gate step as fallback */ }
+        const pipeline = resolvePipeline(
+          ws,
+          this.defaultConfigPath ?? rec.request.configPath,
+          rec.request.config.pipelineName,
+        );
+        const byName = gate.reviseFrom
+          ? pipeline.steps.findIndex((s) => s.name === gate.reviseFrom)
+          : -1;
+        const authorIdx = pipeline.steps.findIndex(
+          (s) => s.name === "author-proposal",
+        );
+        target =
+          byName >= 0 ? byName : authorIdx >= 0 ? authorIdx : gate.stepIndex;
+      } catch {
+        /* keep the gate step as fallback */
+      }
       resume.iterations++;
       if (resume.iterations > rec.request.config.maxIterations) {
         finishFailed(`revise budget exhausted at gate '${gate.step}'`);
@@ -212,7 +324,11 @@ export class Executor {
 
   queueSnapshot(): RunRecord[] {
     const out: RunRecord[] = [];
-    for (const q of this.queues.values()) for (const id of q) { const r = this.store.getRun(id); if (r) out.push(r); }
+    for (const q of this.queues.values())
+      for (const id of q) {
+        const r = this.store.getRun(id);
+        if (r) out.push(r);
+      }
     return out;
   }
 
@@ -229,7 +345,10 @@ export class Executor {
 
   private async execute(workspace: string, runId: string): Promise<void> {
     const rec0 = this.store.getRun(runId);
-    if (!rec0?.request) { this.pump(workspace); return; }
+    if (!rec0?.request) {
+      this.pump(workspace);
+      return;
+    }
     const req = rec0.request;
     this.runningByWorkspace.add(workspace);
     const controller = new AbortController();
@@ -244,7 +363,11 @@ export class Executor {
       this.emit(e);
     };
     try {
-      const pipeline = resolvePipeline(req.workspaceDir, this.defaultConfigPath ?? req.configPath, req.config.pipelineName);
+      const pipeline = resolvePipeline(
+        req.workspaceDir,
+        this.defaultConfigPath ?? req.configPath,
+        req.config.pipelineName,
+      );
       const result = await runTask(req.task, req.workspaceDir, req.config, {
         pipeline,
         sessionFactory: this.sessionFactory,
@@ -256,13 +379,31 @@ export class Executor {
       });
       const mapped = { ...result, runId };
       if (result.outcome === "SUSPENDED" && result.suspension) {
-        const rec: RunRecord = { result: mapped, request: req, status: "AWAITING_HUMAN", promoted: false };
+        const rec: RunRecord = {
+          result: mapped,
+          request: req,
+          status: "AWAITING_HUMAN",
+          promoted: false,
+        };
         this.store.upsertRun(rec);
       } else {
-        const status = result.outcome === "DONE" ? "DONE" : result.outcome === "CANCELLED" ? "CANCELLED" : "FAILED";
-        const rec: RunRecord = { result: mapped, request: req, status, promoted: false };
+        const status =
+          result.outcome === "DONE"
+            ? "DONE"
+            : result.outcome === "CANCELLED"
+              ? "CANCELLED"
+              : "FAILED";
+        const rec: RunRecord = {
+          result: mapped,
+          request: req,
+          status,
+          promoted: false,
+        };
         this.store.upsertRun(rec);
-        if ((result.outcome === "FAILED" || result.outcome === "CANCELLED") && pipeline.project.pauseQueueOnFailure) {
+        if (
+          (result.outcome === "FAILED" || result.outcome === "CANCELLED") &&
+          pipeline.project.pauseQueueOnFailure
+        ) {
           this.store.setQueuePaused(workspace, true);
         }
       }
@@ -283,4 +424,3 @@ export class Executor {
     }
   }
 }
-

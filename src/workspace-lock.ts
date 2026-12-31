@@ -1,5 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, existsSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -12,7 +20,10 @@ export interface WorkspaceLock {
 }
 
 export function workspaceLockPath(ws: string): string {
-  const hash = createHash("sha256").update(resolve(ws)).digest("hex").slice(0, 16);
+  const hash = createHash("sha256")
+    .update(resolve(ws))
+    .digest("hex")
+    .slice(0, 16);
   return join(tmpdir(), `piagentic-ws-${hash}.lock`);
 }
 
@@ -25,7 +36,11 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-interface LockHolder { pid?: number; token?: string; startedAt?: string }
+interface LockHolder {
+  pid?: number;
+  token?: string;
+  startedAt?: string;
+}
 
 function readHolder(path: string): LockHolder | null {
   try {
@@ -39,14 +54,26 @@ function readHolder(path: string): LockHolder | null {
  * Acquire the cross-process workspace lock. Throws WorkspaceLockBusyError
  * when a live process holds it. A lock whose holder pid is dead is stolen.
  */
-export function acquireWorkspaceLock(ws: string, token?: string): WorkspaceLock {
+export function acquireWorkspaceLock(
+  ws: string,
+  token?: string,
+): WorkspaceLock {
   const path = workspaceLockPath(ws);
-  const myToken = token ?? `${process.pid}:${Date.now()}:${randomBytes(4).toString("hex")}`;
+  const myToken =
+    token ?? `${process.pid}:${Date.now()}:${randomBytes(4).toString("hex")}`;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const fd = openSync(path, "wx");
       try {
-        writeSync(fd, JSON.stringify({ pid: process.pid, token: myToken, startedAt: new Date().toISOString(), workspace: resolve(ws) }));
+        writeSync(
+          fd,
+          JSON.stringify({
+            pid: process.pid,
+            token: myToken,
+            startedAt: new Date().toISOString(),
+            workspace: resolve(ws),
+          }),
+        );
       } finally {
         closeSync(fd);
       }
@@ -56,20 +83,40 @@ export function acquireWorkspaceLock(ws: string, token?: string): WorkspaceLock 
         release() {
           const holder = readHolder(path);
           if (holder?.token === myToken) {
-            try { unlinkSync(path); } catch { /* already gone */ }
+            try {
+              unlinkSync(path);
+            } catch {
+              /* already gone */
+            }
           }
         },
       };
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       const holder = readHolder(path);
-      const staleUnreadable = !holder && existsSync(path) && Date.now() - statSync(path).mtimeMs > 5000;
-      if (holder && typeof holder.pid === "number" && holder.pid !== process.pid && !isPidAlive(holder.pid)) {
-        try { unlinkSync(path); } catch { /* race: another stealer may win */ }
+      const staleUnreadable =
+        !holder &&
+        existsSync(path) &&
+        Date.now() - statSync(path).mtimeMs > 5000;
+      if (
+        holder &&
+        typeof holder.pid === "number" &&
+        holder.pid !== process.pid &&
+        !isPidAlive(holder.pid)
+      ) {
+        try {
+          unlinkSync(path);
+        } catch {
+          /* race: another stealer may win */
+        }
         continue;
       }
       if (staleUnreadable) {
-        try { unlinkSync(path); } catch { /* race */ }
+        try {
+          unlinkSync(path);
+        } catch {
+          /* race */
+        }
         continue;
       }
       throw new WorkspaceLockBusyError(

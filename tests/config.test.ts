@@ -1,12 +1,19 @@
-import { describe, it, expect } from "vitest";
-import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parsePipeline, defaultPipeline, resolvePipeline, evalWhen, validateWhen } from "../src/config.js";
+import { describe, expect, it } from "vitest";
+import {
+  defaultPipeline,
+  evalWhen,
+  parsePipeline,
+  resolvePipeline,
+  validateWhen,
+} from "../src/config.js";
 
 describe("pipeline config", () => {
   it("parses agents/steps/done_when/project from agentic TOML schema", () => {
-    const cfg = parsePipeline(`
+    const cfg = parsePipeline(
+      `
 [[agents]]
 name = "coder"
 role = "coder"
@@ -31,7 +38,9 @@ committed = true
 [project]
 commit_to_base = true
 base_branch = "main"
-`, "test");
+`,
+      "test",
+    );
     expect(cfg.agents[0].model).toBe("anthropic/claude-sonnet-4-5");
     expect(cfg.steps[0].onFail).toBe("retry_step");
     expect(cfg.steps[0].retryFrom).toBe("implement");
@@ -43,13 +52,27 @@ base_branch = "main"
 
   it("built-in default pipeline has the 5 phases", () => {
     const cfg = defaultPipeline();
-    expect(cfg.steps.map((s) => s.name)).toEqual(["plan", "implement", "test", "review", "integrate"]);
-    expect(cfg.doneWhen).toEqual({ plan: true, testsPassed: true, approved: true, committed: true });
+    expect(cfg.steps.map((s) => s.name)).toEqual([
+      "plan",
+      "implement",
+      "test",
+      "review",
+      "integrate",
+    ]);
+    expect(cfg.doneWhen).toEqual({
+      plan: true,
+      testsPassed: true,
+      approved: true,
+      committed: true,
+    });
   });
 
   it("resolves workspace devswarm.toml automatically", () => {
     const dir = mkdtempSync(join(tmpdir(), "piagentic-cfg-"));
-    writeFileSync(join(dir, "devswarm.toml"), `[[steps]]\nname = "only"\nuses = "command"\nargv = ["true"]\n`);
+    writeFileSync(
+      join(dir, "devswarm.toml"),
+      `[[steps]]\nname = "only"\nuses = "command"\nargv = ["true"]\n`,
+    );
     const cfg = resolvePipeline(dir);
     expect(cfg.source).toContain("devswarm.toml");
     expect(cfg.steps).toHaveLength(1);
@@ -57,9 +80,15 @@ base_branch = "main"
 
   it(".devswarm/pipeline.toml wins over devswarm.toml", () => {
     const dir = mkdtempSync(join(tmpdir(), "piagentic-cfg2-"));
-    writeFileSync(join(dir, "devswarm.toml"), `[[steps]]\nname = "flat"\nuses = "command"\nargv = ["true"]\n`);
+    writeFileSync(
+      join(dir, "devswarm.toml"),
+      `[[steps]]\nname = "flat"\nuses = "command"\nargv = ["true"]\n`,
+    );
     mkdirSync(join(dir, ".devswarm"));
-    writeFileSync(join(dir, ".devswarm", "pipeline.toml"), `[[steps]]\nname = "nested"\nuses = "command"\nargv = ["true"]\n`);
+    writeFileSync(
+      join(dir, ".devswarm", "pipeline.toml"),
+      `[[steps]]\nname = "nested"\nuses = "command"\nargv = ["true"]\n`,
+    );
     const cfg = resolvePipeline(dir);
     expect(cfg.steps[0].name).toBe("nested");
   });
@@ -67,7 +96,10 @@ base_branch = "main"
   it(".piagentic/pipeline.toml is auto-resolved", () => {
     const dir = mkdtempSync(join(tmpdir(), "piagentic-cfg3-"));
     mkdirSync(join(dir, ".piagentic"));
-    writeFileSync(join(dir, ".piagentic", "pipeline.toml"), `[[steps]]\nname = "nested"\nuses = "command"\nargv = ["true"]\n`);
+    writeFileSync(
+      join(dir, ".piagentic", "pipeline.toml"),
+      `[[steps]]\nname = "nested"\nuses = "command"\nargv = ["true"]\n`,
+    );
     const cfg = resolvePipeline(dir);
     expect(cfg.source).toContain(".piagentic/pipeline.toml");
     expect(cfg.steps[0].name).toBe("nested");
@@ -75,11 +107,20 @@ base_branch = "main"
 
   it(".piagentic/pipeline.toml wins over .devswarm/pipeline.toml and over .piagentic.toml", () => {
     const dir = mkdtempSync(join(tmpdir(), "piagentic-cfg4-"));
-    writeFileSync(join(dir, ".piagentic.toml"), `[[steps]]\nname = "flat"\nuses = "command"\nargv = ["true"]\n`);
+    writeFileSync(
+      join(dir, ".piagentic.toml"),
+      `[[steps]]\nname = "flat"\nuses = "command"\nargv = ["true"]\n`,
+    );
     mkdirSync(join(dir, ".devswarm"));
-    writeFileSync(join(dir, ".devswarm", "pipeline.toml"), `[[steps]]\nname = "legacy"\nuses = "command"\nargv = ["true"]\n`);
+    writeFileSync(
+      join(dir, ".devswarm", "pipeline.toml"),
+      `[[steps]]\nname = "legacy"\nuses = "command"\nargv = ["true"]\n`,
+    );
     mkdirSync(join(dir, ".piagentic"));
-    writeFileSync(join(dir, ".piagentic", "pipeline.toml"), `[[steps]]\nname = "new"\nuses = "command"\nargv = ["true"]\n`);
+    writeFileSync(
+      join(dir, ".piagentic", "pipeline.toml"),
+      `[[steps]]\nname = "new"\nuses = "command"\nargv = ["true"]\n`,
+    );
     const cfg = resolvePipeline(dir);
     expect(cfg.steps[0].name).toBe("new");
     expect(cfg.source).toContain(".piagentic/pipeline.toml");
@@ -87,7 +128,10 @@ base_branch = "main"
 
   it("resolves a workspace .piagentic.toml single-file config", () => {
     const dir = mkdtempSync(join(tmpdir(), "piagentic-cfg5-"));
-    writeFileSync(join(dir, ".piagentic.toml"), `[[steps]]\nname = "only"\nuses = "command"\nargv = ["true"]\n`);
+    writeFileSync(
+      join(dir, ".piagentic.toml"),
+      `[[steps]]\nname = "only"\nuses = "command"\nargv = ["true"]\n`,
+    );
     const cfg = resolvePipeline(dir);
     expect(cfg.source).toContain(".piagentic.toml");
     expect(cfg.steps).toHaveLength(1);
@@ -96,7 +140,10 @@ base_branch = "main"
   it("named pipelines are found under .piagentic/pipelines", () => {
     const dir = mkdtempSync(join(tmpdir(), "piagentic-cfg6-"));
     mkdirSync(join(dir, ".piagentic", "pipelines"), { recursive: true });
-    writeFileSync(join(dir, ".piagentic", "pipelines", "fast.toml"), `[[steps]]\nname = "fast"\nuses = "command"\nargv = ["true"]\n`);
+    writeFileSync(
+      join(dir, ".piagentic", "pipelines", "fast.toml"),
+      `[[steps]]\nname = "fast"\nuses = "command"\nargv = ["true"]\n`,
+    );
     const cfg = resolvePipeline(dir, null, "fast");
     expect(cfg.steps[0].name).toBe("fast");
   });
@@ -106,13 +153,17 @@ base_branch = "main"
   });
 
   it("validates when expressions at load: unknown literals and malformed conditions are errors", () => {
-    const withWhen = (when: string) => () => parsePipeline(`
+    const withWhen = (when: string) => () =>
+      parsePipeline(
+        `
 [[steps]]
 name = "routed"
 uses = "command"
 argv = ["true"]
 when = '${when}'
-`, "test");
+`,
+        "test",
+      );
     expect(withWhen('kind == "bugfix"')).not.toThrow();
     expect(withWhen('kind == "bugffix"')).toThrow(/unknown kind 'bugffix'/);
     expect(withWhen('risk == "severe"')).toThrow(/unknown risk 'severe'/);
@@ -130,7 +181,8 @@ when = '${when}'
   });
 
   it("parses and validates gate step fields", () => {
-    const cfg = parsePipeline(`
+    const cfg = parsePipeline(
+      `
 [[steps]]
 name = "author"
 uses = "agent.coder"
@@ -143,7 +195,9 @@ gate_prompt = "Approve?"
 gate_timeout = 3600
 gate_on_timeout = "approve"
 gate_revise_from = "author"
-`, "test");
+`,
+      "test",
+    );
     const impl = cfg.steps[1];
     expect(impl.gate).toBe(true);
     expect(impl.gatePrompt).toBe("Approve?");
@@ -153,15 +207,21 @@ gate_revise_from = "author"
     expect(cfg.steps[0].gate).toBe(false);
     expect(cfg.steps[0].gateTimeout).toBe(0);
 
-    const withGate = (extra: string) => () => parsePipeline(`
+    const withGate = (extra: string) => () =>
+      parsePipeline(
+        `
 [[steps]]
 name = "implement"
 uses = "agent.coder"
 ${extra}
-`, "test");
+`,
+        "test",
+      );
     expect(withGate("gate_timeout = -5")).toThrow(/gate_timeout/);
     expect(withGate('gate_on_timeout = "explode"')).toThrow(/gate_on_timeout/);
-    expect(withGate('gate = true\ngate_revise_from = "nosuchstep"')).toThrow(/gate_revise_from.*nosuchstep/);
+    expect(withGate('gate = true\ngate_revise_from = "nosuchstep"')).toThrow(
+      /gate_revise_from.*nosuchstep/,
+    );
   });
 
   it("inlines system_prompt_file and skills, and fails on a missing skill", () => {
@@ -170,7 +230,8 @@ ${extra}
     mkdirSync(join(dir, "skills", "mine"), { recursive: true });
     writeFileSync(join(dir, "agents", "coder.md"), "CUSTOM PROMPT");
     writeFileSync(join(dir, "skills", "mine", "SKILL.md"), "# Mine skill");
-    const cfg = parsePipeline(`
+    const cfg = parsePipeline(
+      `
 [[agents]]
 name = "coder"
 role = "coder"
@@ -179,10 +240,15 @@ skills = ["mine"]
 [[steps]]
 name = "x"
 uses = "agent.coder"
-`, "test", dir);
+`,
+      "test",
+      dir,
+    );
     expect(cfg.agents[0].systemPrompt).toContain("CUSTOM PROMPT");
     expect(cfg.agents[0].systemPrompt).toContain("Mine skill");
-    expect(() => parsePipeline(`
+    expect(() =>
+      parsePipeline(
+        `
 [[agents]]
 name = "coder"
 role = "coder"
@@ -190,14 +256,22 @@ skills = ["missing-skill"]
 [[steps]]
 name = "x"
 uses = "agent.coder"
-`, "test", dir)).toThrow(/missing-skill/);
+`,
+        "test",
+        dir,
+      ),
+    ).toThrow(/missing-skill/);
   });
 
   it("evalWhen handles risk ordering and combined conditions", () => {
     expect(evalWhen("risk < high", "feature", "low")).toBe(true);
     expect(evalWhen("risk < high", "feature", "high")).toBe(false);
-    expect(evalWhen('kind == "bugfix" && risk == "unknown"', "bugfix", "unknown")).toBe(true);
-    expect(evalWhen('kind == "bugfix" && risk == "unknown"', "bugfix", "low")).toBe(false);
+    expect(
+      evalWhen('kind == "bugfix" && risk == "unknown"', "bugfix", "unknown"),
+    ).toBe(true);
+    expect(
+      evalWhen('kind == "bugfix" && risk == "unknown"', "bugfix", "low"),
+    ).toBe(false);
     expect(evalWhen("", "feature", "low")).toBe(true);
   });
 });

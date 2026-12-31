@@ -1,10 +1,10 @@
-import { describe, it, expect } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { RunStore, computeStats } from "../src/store.js";
+import { describe, expect, it } from "vitest";
 import { emptyResult } from "../src/models.js";
+import { computeStats, RunStore } from "../src/store.js";
 
 describe("RunStore", () => {
   it("creates parent directories and opens in WAL mode", () => {
@@ -13,7 +13,9 @@ describe("RunStore", () => {
     const store = new RunStore(path);
     store.close();
     const db = new DatabaseSync(path);
-    const row = db.prepare("PRAGMA journal_mode").get() as { journal_mode: string };
+    const row = db.prepare("PRAGMA journal_mode").get() as {
+      journal_mode: string;
+    };
     db.close();
     expect(row.journal_mode).toBe("wal");
   });
@@ -24,18 +26,42 @@ describe("RunStore", () => {
     const wsA = join(dir, "repo-a");
     const wsB = join(dir, "repo-b");
     const seed = (id: string, ws: string) => {
-      const result = { ...emptyResult("task", ws), runId: id, outcome: "DONE" as const, phase: "done" as const };
-      store.upsertRun({ result, request: null, status: "DONE", promoted: false });
+      const result = {
+        ...emptyResult("task", ws),
+        runId: id,
+        outcome: "DONE" as const,
+        phase: "done" as const,
+      };
+      store.upsertRun({
+        result,
+        request: null,
+        status: "DONE",
+        promoted: false,
+      });
       return id;
     };
-    const stepEv = (runId: string, data: Record<string, unknown>, kind = "step") =>
-      store.addEvent({ runId, ts: new Date().toISOString(), kind, step: "implement", data });
+    const stepEv = (
+      runId: string,
+      data: Record<string, unknown>,
+      kind = "step",
+    ) =>
+      store.addEvent({
+        runId,
+        ts: new Date().toISOString(),
+        kind,
+        step: "implement",
+        data,
+      });
 
     const a = seed("run-a", wsA);
     stepEv(a, { model: "prov/m1", tokens_in: 100, tokens_out: 20 });
     stepEv(a, { model: "prov/m2", tokens_in: 50, tokens_out: 10 });
     stepEv(a, { model: "prov/m1" }); // provider omitted usage -> ignored
-    stepEv(a, { model: "prov/m1", tokens_in: 999, tokens_out: 999 }, "agent_event"); // non-step -> ignored
+    stepEv(
+      a,
+      { model: "prov/m1", tokens_in: 999, tokens_out: 999 },
+      "agent_event",
+    ); // non-step -> ignored
 
     const b = seed("run-b", wsB);
     stepEv(b, { model: "prov/m1", tokens_in: 30, tokens_out: 5 });

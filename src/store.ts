@@ -1,6 +1,6 @@
-import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { RunConfig, RunResult } from "./models.js";
 import type { RunEvent } from "./orchestrator.js";
 import { redactSecrets } from "./util.js";
@@ -12,7 +12,14 @@ export interface StoredRequest {
   configPath: string | null;
 }
 
-export type RunStatus = "queued" | "running" | "AWAITING_HUMAN" | "DONE" | "FAILED" | "CANCELLED" | "INTERRUPTED";
+export type RunStatus =
+  | "queued"
+  | "running"
+  | "AWAITING_HUMAN"
+  | "DONE"
+  | "FAILED"
+  | "CANCELLED"
+  | "INTERRUPTED";
 
 export interface RunRecord {
   result: RunResult;
@@ -24,9 +31,12 @@ export interface RunRecord {
 export class RunStore {
   private db: DatabaseSync;
   constructor(path: string) {
-    if (path !== ":memory:") mkdirSync(dirname(path) || ".", { recursive: true });
+    if (path !== ":memory:")
+      mkdirSync(dirname(path) || ".", { recursive: true });
     this.db = new DatabaseSync(path);
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;");
+    this.db.exec(
+      "PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;",
+    );
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS runs (
         id TEXT PRIMARY KEY, workspace TEXT NOT NULL, task TEXT NOT NULL,
@@ -42,89 +52,171 @@ export class RunStore {
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
     `);
   }
-  close(): void { this.db.close(); }
+  close(): void {
+    this.db.close();
+  }
 
   upsertRun(rec: RunRecord): void {
     const now = new Date().toISOString();
-    const existing = this.db.prepare("SELECT created_at FROM runs WHERE id = ?").get(rec.result.runId) as { created_at: string } | undefined;
-    this.db.prepare(`
+    const existing = this.db
+      .prepare("SELECT created_at FROM runs WHERE id = ?")
+      .get(rec.result.runId) as { created_at: string } | undefined;
+    this.db
+      .prepare(`
       INSERT INTO runs(id, workspace, task, outcome, phase, status, payload, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET outcome=excluded.outcome, phase=excluded.phase,
         status=excluded.status, payload=excluded.payload, updated_at=excluded.updated_at
-    `).run(
-      rec.result.runId, rec.result.workspaceDir, rec.result.task,
-      rec.result.outcome, rec.result.phase, rec.status,
-      JSON.stringify(rec), existing?.created_at ?? now, now,
-    );
+    `)
+      .run(
+        rec.result.runId,
+        rec.result.workspaceDir,
+        rec.result.task,
+        rec.result.outcome,
+        rec.result.phase,
+        rec.status,
+        JSON.stringify(rec),
+        existing?.created_at ?? now,
+        now,
+      );
   }
   getRun(id: string): RunRecord | null {
-    const row = this.db.prepare("SELECT payload FROM runs WHERE id = ?").get(id) as { payload: string } | undefined;
+    const row = this.db
+      .prepare("SELECT payload FROM runs WHERE id = ?")
+      .get(id) as { payload: string } | undefined;
     return row ? (JSON.parse(row.payload) as RunRecord) : null;
   }
   listRuns(workspace?: string, limit = 200): RunRecord[] {
-    const rows = (workspace
-      ? this.db.prepare("SELECT payload FROM runs WHERE workspace = ? ORDER BY created_at DESC LIMIT ?").all(workspace, limit)
-      : this.db.prepare("SELECT payload FROM runs ORDER BY created_at DESC LIMIT ?").all(limit)) as { payload: string }[];
+    const rows = (
+      workspace
+        ? this.db
+            .prepare(
+              "SELECT payload FROM runs WHERE workspace = ? ORDER BY created_at DESC LIMIT ?",
+            )
+            .all(workspace, limit)
+        : this.db
+            .prepare(
+              "SELECT payload FROM runs ORDER BY created_at DESC LIMIT ?",
+            )
+            .all(limit)
+    ) as { payload: string }[];
     return rows.map((r) => JSON.parse(r.payload) as RunRecord);
   }
   listByStatus(status: RunStatus): RunRecord[] {
-    const rows = this.db.prepare("SELECT payload FROM runs WHERE status = ? ORDER BY created_at ASC").all(status) as { payload: string }[];
+    const rows = this.db
+      .prepare(
+        "SELECT payload FROM runs WHERE status = ? ORDER BY created_at ASC",
+      )
+      .all(status) as { payload: string }[];
     return rows.map((r) => JSON.parse(r.payload) as RunRecord);
   }
   markInterruptedRunning(): void {
-    this.db.prepare("UPDATE runs SET status='INTERRUPTED' WHERE status='running'").run();
+    this.db
+      .prepare("UPDATE runs SET status='INTERRUPTED' WHERE status='running'")
+      .run();
   }
   deleteRun(id: string): void {
     this.db.prepare("DELETE FROM runs WHERE id = ?").run(id);
     this.db.prepare("DELETE FROM events WHERE run_id = ?").run(id);
   }
   prune(olderThanDays: number): number {
-    const cutoff = new Date(Date.now() - olderThanDays * 86400_000).toISOString();
-    const rows = this.db.prepare("SELECT id FROM runs WHERE created_at < ? AND status NOT IN ('queued','running')").all(cutoff) as { id: string }[];
+    const cutoff = new Date(
+      Date.now() - olderThanDays * 86400_000,
+    ).toISOString();
+    const rows = this.db
+      .prepare(
+        "SELECT id FROM runs WHERE created_at < ? AND status NOT IN ('queued','running')",
+      )
+      .all(cutoff) as { id: string }[];
     for (const r of rows) this.deleteRun(r.id);
     return rows.length;
   }
 
   addEvent(e: RunEvent): void {
-    this.db.prepare("INSERT INTO events(run_id, ts, kind, payload) VALUES (?, ?, ?, ?)").run(
-      e.runId, e.ts, e.kind, JSON.stringify({ ...e, message: e.message ? redactSecrets(e.message) : e.message }),
-    );
+    this.db
+      .prepare(
+        "INSERT INTO events(run_id, ts, kind, payload) VALUES (?, ?, ?, ?)",
+      )
+      .run(
+        e.runId,
+        e.ts,
+        e.kind,
+        JSON.stringify({
+          ...e,
+          message: e.message ? redactSecrets(e.message) : e.message,
+        }),
+      );
   }
   /** Latest step lifecycle event for a run (ignores the much more numerous agent/progress rows). */
   lastStepEvent(runId: string): RunEvent | null {
-    const row = this.db.prepare(
-      "SELECT payload FROM events WHERE run_id = ? AND kind IN ('step_started','step','step_skipped','step_finished','step_failed') ORDER BY id DESC LIMIT 1",
-    ).get(runId) as { payload: string } | undefined;
+    const row = this.db
+      .prepare(
+        "SELECT payload FROM events WHERE run_id = ? AND kind IN ('step_started','step','step_skipped','step_finished','step_failed') ORDER BY id DESC LIMIT 1",
+      )
+      .get(runId) as { payload: string } | undefined;
     return row ? (JSON.parse(row.payload) as RunEvent) : null;
   }
 
-  listEvents(runId: string, afterId = 0, limit = 500): { id: number; event: RunEvent }[] {
-    const rows = this.db.prepare("SELECT id, payload FROM events WHERE run_id = ? AND id > ? ORDER BY id ASC LIMIT ?")
+  listEvents(
+    runId: string,
+    afterId = 0,
+    limit = 500,
+  ): { id: number; event: RunEvent }[] {
+    const rows = this.db
+      .prepare(
+        "SELECT id, payload FROM events WHERE run_id = ? AND id > ? ORDER BY id ASC LIMIT ?",
+      )
       .all(runId, afterId, limit) as { id: number; payload: string }[];
-    return rows.map((r) => ({ id: r.id, event: JSON.parse(r.payload) as RunEvent }));
+    return rows.map((r) => ({
+      id: r.id,
+      event: JSON.parse(r.payload) as RunEvent,
+    }));
   }
   lastEventId(runId: string): number {
-    const row = this.db.prepare("SELECT MAX(id) AS m FROM events WHERE run_id = ?").get(runId) as { m: number | null };
+    const row = this.db
+      .prepare("SELECT MAX(id) AS m FROM events WHERE run_id = ?")
+      .get(runId) as { m: number | null };
     return row?.m ?? 0;
   }
   /** Per-step token usage rows (workspace, model, in/out) from `step` events that carry usage. */
-  stepTokenTotals(workspace?: string): { workspace: string; model: string; input: number; output: number }[] {
-    const rows = (workspace
-      ? this.db.prepare("SELECT e.payload AS payload, r.workspace AS workspace FROM events e JOIN runs r ON r.id = e.run_id WHERE e.kind = 'step' AND r.workspace = ?").all(workspace)
-      : this.db.prepare("SELECT e.payload AS payload, r.workspace AS workspace FROM events e JOIN runs r ON r.id = e.run_id WHERE e.kind = 'step'").all()) as { payload: string; workspace: string }[];
-    const out: { workspace: string; model: string; input: number; output: number }[] = [];
+  stepTokenTotals(
+    workspace?: string,
+  ): { workspace: string; model: string; input: number; output: number }[] {
+    const rows = (
+      workspace
+        ? this.db
+            .prepare(
+              "SELECT e.payload AS payload, r.workspace AS workspace FROM events e JOIN runs r ON r.id = e.run_id WHERE e.kind = 'step' AND r.workspace = ?",
+            )
+            .all(workspace)
+        : this.db
+            .prepare(
+              "SELECT e.payload AS payload, r.workspace AS workspace FROM events e JOIN runs r ON r.id = e.run_id WHERE e.kind = 'step'",
+            )
+            .all()
+    ) as { payload: string; workspace: string }[];
+    const out: {
+      workspace: string;
+      model: string;
+      input: number;
+      output: number;
+    }[] = [];
     for (const row of rows) {
       let data: Record<string, unknown> = {};
       try {
-        const parsed = JSON.parse(row.payload) as { data?: Record<string, unknown> };
+        const parsed = JSON.parse(row.payload) as {
+          data?: Record<string, unknown>;
+        };
         data = parsed.data ?? {};
-      } catch { continue; }
+      } catch {
+        continue;
+      }
       const tin = data.tokens_in;
       if (typeof tin !== "number") continue; // provider omitted usage: unknown, never fabricated
       out.push({
         workspace: row.workspace,
-        model: typeof data.model === "string" && data.model ? data.model : "unknown",
+        model:
+          typeof data.model === "string" && data.model ? data.model : "unknown",
         input: tin,
         output: typeof data.tokens_out === "number" ? data.tokens_out : 0,
       });
@@ -132,24 +224,33 @@ export class RunStore {
     return out;
   }
 
-
   setQueuePaused(workspace: string, paused: boolean): void {
-    this.db.prepare("INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    this.db
+      .prepare(
+        "INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      )
       .run(`paused:${workspace}`, paused ? "1" : "0");
   }
   isQueuePaused(workspace: string): boolean {
-    const row = this.db.prepare("SELECT value FROM meta WHERE key = ?").get(`paused:${workspace}`) as { value: string } | undefined;
+    const row = this.db
+      .prepare("SELECT value FROM meta WHERE key = ?")
+      .get(`paused:${workspace}`) as { value: string } | undefined;
     return row?.value === "1";
   }
 }
 
-
 export interface Stats {
-  total: number; done: number; failed: number; cancelled: number;
-  successRate: number; avgIterations: number; avgDurationMs: number;
+  total: number;
+  done: number;
+  failed: number;
+  cancelled: number;
+  successRate: number;
+  avgIterations: number;
+  avgDurationMs: number;
   topFailingSteps: { step: string; count: number }[];
   tokens: {
-    input: number; output: number;
+    input: number;
+    output: number;
     byModel: { model: string; tokens: number }[];
     byWorkspace: { workspace: string; tokens: number }[];
   };
@@ -160,33 +261,60 @@ export function computeStats(store: RunStore, workspace?: string): Stats {
   const done = runs.filter((r) => r.outcome === "DONE").length;
   const failed = runs.filter((r) => r.outcome === "FAILED").length;
   const cancelled = runs.filter((r) => r.outcome === "CANCELLED").length;
-  const dur = runs.map((r) => (r.finishedAt && r.startedAt ? Date.parse(r.finishedAt) - Date.parse(r.startedAt) : 0)).filter((x) => x > 0);
+  const dur = runs
+    .map((r) =>
+      r.finishedAt && r.startedAt
+        ? Date.parse(r.finishedAt) - Date.parse(r.startedAt)
+        : 0,
+    )
+    .filter((x) => x > 0);
   const failing: Record<string, number> = {};
-  for (const r of runs) if (r.error) {
-    const m = r.error.match(/step '([^']+)'/);
-    const k = m ? m[1] : "other";
-    failing[k] = (failing[k] ?? 0) + 1;
-  }
+  for (const r of runs)
+    if (r.error) {
+      const m = r.error.match(/step '([^']+)'/);
+      const k = m ? m[1] : "other";
+      failing[k] = (failing[k] ?? 0) + 1;
+    }
   const tokRows = store.stepTokenTotals(workspace);
-  let tokIn = 0, tokOut = 0;
+  let tokIn = 0,
+    tokOut = 0;
   const byModel = new Map<string, number>();
   const byWorkspace = new Map<string, number>();
   for (const r of tokRows) {
-    tokIn += r.input; tokOut += r.output;
+    tokIn += r.input;
+    tokOut += r.output;
     byModel.set(r.model, (byModel.get(r.model) ?? 0) + r.input + r.output);
-    byWorkspace.set(r.workspace, (byWorkspace.get(r.workspace) ?? 0) + r.input + r.output);
+    byWorkspace.set(
+      r.workspace,
+      (byWorkspace.get(r.workspace) ?? 0) + r.input + r.output,
+    );
   }
-  const desc = (a: { tokens: number }, b: { tokens: number }) => b.tokens - a.tokens;
+  const desc = (a: { tokens: number }, b: { tokens: number }) =>
+    b.tokens - a.tokens;
   return {
-    total, done, failed, cancelled,
+    total,
+    done,
+    failed,
+    cancelled,
     successRate: total ? done / total : 0,
-    avgIterations: total ? runs.reduce((a, r) => a + r.iterations, 0) / total : 0,
+    avgIterations: total
+      ? runs.reduce((a, r) => a + r.iterations, 0) / total
+      : 0,
     avgDurationMs: dur.length ? dur.reduce((a, b) => a + b, 0) / dur.length : 0,
-    topFailingSteps: Object.entries(failing).map(([step, count]) => ({ step, count })).sort((a, b) => b.count - a.count),
+    topFailingSteps: Object.entries(failing)
+      .map(([step, count]) => ({ step, count }))
+      .sort((a, b) => b.count - a.count),
     tokens: {
-      input: tokIn, output: tokOut,
-      byModel: [...byModel.entries()].map(([model, tokens]) => ({ model, tokens })).sort(desc).slice(0, 5),
-      byWorkspace: [...byWorkspace.entries()].map(([ws, tokens]) => ({ workspace: ws, tokens })).sort(desc).slice(0, 10),
+      input: tokIn,
+      output: tokOut,
+      byModel: [...byModel.entries()]
+        .map(([model, tokens]) => ({ model, tokens }))
+        .sort(desc)
+        .slice(0, 5),
+      byWorkspace: [...byWorkspace.entries()]
+        .map(([ws, tokens]) => ({ workspace: ws, tokens }))
+        .sort(desc)
+        .slice(0, 10),
     },
   };
 }

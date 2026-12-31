@@ -1,14 +1,15 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
-import { startService, type ServiceOptions } from "../src/service.js";
-import { scriptedFactory, json } from "./helpers/scripted-pi.js";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type ServiceOptions, startService } from "../src/service.js";
+import { json, scriptedFactory } from "./helpers/scripted-pi.js";
 
 function makeRepo(name: string): string {
   const dir = mkdtempSync(join(tmpdir(), `piagentic-svc-${name}-`));
-  const g = (...a: string[]) => spawnSync("git", a, { cwd: dir, encoding: "utf8" });
+  const g = (...a: string[]) =>
+    spawnSync("git", a, { cwd: dir, encoding: "utf8" });
   g("init", "-b", "main");
   g("config", "user.email", "t@example.com");
   g("config", "user.name", "Tester");
@@ -54,7 +55,10 @@ const { factory } = scriptedFactory(async ({ prompt }) => {
   };
 });
 
-async function waitFor<T>(fn: () => Promise<T | undefined> | T | undefined, timeoutMs = 20000): Promise<T> {
+async function waitFor<T>(
+  fn: () => Promise<T | undefined> | T | undefined,
+  timeoutMs = 20000,
+): Promise<T> {
   const t0 = Date.now();
   for (;;) {
     const v = await fn();
@@ -70,13 +74,21 @@ let cfgPath: string;
 let svc: Awaited<ReturnType<typeof startService>>;
 let base: string;
 
-async function getJson(path: string, init?: RequestInit): Promise<{ status: number; body: any }> {
+async function getJson(
+  path: string,
+  init?: RequestInit,
+): Promise<{ status: number; body: any }> {
   const r = await fetch(`${base}${path}`, init);
   return { status: r.status, body: await r.json().catch(() => null) };
 }
-async function submit(task: string, dir: string, extra: Record<string, unknown> = {}): Promise<string> {
+async function submit(
+  task: string,
+  dir: string,
+  extra: Record<string, unknown> = {},
+): Promise<string> {
   const r = await fetch(`${base}/runs`, {
-    method: "POST", headers: { "content-type": "application/json" },
+    method: "POST",
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({ task, dir, ...extra }),
   });
   expect(r.status).toBe(202);
@@ -84,7 +96,11 @@ async function submit(task: string, dir: string, extra: Record<string, unknown> 
 }
 async function runOutcome(id: string): Promise<string | undefined> {
   const { body } = await getJson(`/runs/${id}`);
-  return body?.status === "DONE" || body?.status === "FAILED" || body?.status === "CANCELLED" ? body.status : undefined;
+  return body?.status === "DONE" ||
+    body?.status === "FAILED" ||
+    body?.status === "CANCELLED"
+    ? body.status
+    : undefined;
 }
 
 beforeAll(async () => {
@@ -96,12 +112,20 @@ beforeAll(async () => {
   spawnSync("git", ["add", "-A"], { cwd: repo });
   spawnSync("git", ["commit", "-m", "pipeline"], { cwd: repo });
   svc = await startService({
-    storePath: `${repo}-runs.db`, port: 0, host: "127.0.0.1", workers: 4,
-    token: null, allowedRoots: [repo, repoB], configPath: cfgPath, sessionFactory: factory,
+    storePath: `${repo}-runs.db`,
+    port: 0,
+    host: "127.0.0.1",
+    workers: 4,
+    token: null,
+    allowedRoots: [repo, repoB],
+    configPath: cfgPath,
+    sessionFactory: factory,
   });
   base = `http://127.0.0.1:${svc.port}`;
 });
-afterAll(async () => { await svc.close(); });
+afterAll(async () => {
+  await svc.close();
+});
 
 describe("service HTTP contracts", () => {
   it("health and projects payloads have the dashboard shapes", async () => {
@@ -110,7 +134,9 @@ describe("service HTTP contracts", () => {
     expect(health.body.ok).toBe(true);
 
     const id = await submit("good task", repo);
-    await waitFor(() => runOutcome(id).then((s) => (s === "DONE" ? true : undefined)));
+    await waitFor(() =>
+      runOutcome(id).then((s) => (s === "DONE" ? true : undefined)),
+    );
 
     const projects = await getJson("/projects");
     expect(projects.status).toBe(200);
@@ -125,22 +151,33 @@ describe("service HTTP contracts", () => {
 
     const cfg = await getJson(`/projects/${proj.id}/config`);
     expect(cfg.status).toBe(200);
-    expect(cfg.body.config.steps.map((s: any) => s.name)).toContain("implement");
+    expect(cfg.body.config.steps.map((s: any) => s.name)).toContain(
+      "implement",
+    );
     expect(cfg.body.config.done_when.tests_passed).toBe(true);
-    expect(cfg.body.files.some((f: any) => f.path.includes("pipeline.toml") && f.content.includes("implement"))).toBe(true);
+    expect(
+      cfg.body.files.some(
+        (f: any) =>
+          f.path.includes("pipeline.toml") && f.content.includes("implement"),
+      ),
+    ).toBe(true);
   }, 60000);
 
   it("memory entry endpoints are gone (404)", async () => {
     const projects = await getJson("/projects");
     const proj = (projects.body as any[]).find((p) => p.path === repo);
     expect((await getJson(`/projects/${proj.id}/memory`)).status).toBe(404);
-    const del = await fetch(`${base}/projects/${proj.id}/memory/someid`, { method: "DELETE" });
+    const del = await fetch(`${base}/projects/${proj.id}/memory/someid`, {
+      method: "DELETE",
+    });
     expect(del.status).toBe(404);
   }, 60000);
 
   it("queue envelope, cancel of a queued run, and diff shape", async () => {
     let release!: () => void;
-    state.block = new Promise<void>((r) => { release = r; });
+    state.block = new Promise<void>((r) => {
+      release = r;
+    });
     try {
       const first = await submit("good task blocks", repo);
       await waitFor(async () => {
@@ -155,17 +192,23 @@ describe("service HTTP contracts", () => {
       expect(entry).toBeTruthy();
       expect(entry.position_in_workspace).toBe(1);
 
-      const cancel = await fetch(`${base}/runs/${second}`, { method: "DELETE" });
+      const cancel = await fetch(`${base}/runs/${second}`, {
+        method: "DELETE",
+      });
       expect(cancel.status).toBe(202);
       state.block = null;
       release();
-      await waitFor(() => runOutcome(first).then((s) => (s === "DONE" ? true : undefined)));
+      await waitFor(() =>
+        runOutcome(first).then((s) => (s === "DONE" ? true : undefined)),
+      );
       const cancelled = await getJson(`/runs/${second}`);
       expect(cancelled.body.status).toBe("CANCELLED");
 
       const diff = await getJson(`/runs/${first}/diff`);
       expect(diff.status).toBe(200);
-      expect(diff.body.files.some((f: any) => f.path === "result.txt")).toBe(true);
+      expect(diff.body.files.some((f: any) => f.path === "result.txt")).toBe(
+        true,
+      );
       expect(typeof diff.body.base).toBe("string");
       expect(diff.body.diff).toContain("result.txt");
     } finally {
@@ -175,20 +218,30 @@ describe("service HTTP contracts", () => {
 
   it("retry endpoint resubmits with stored parameters under a new id", async () => {
     const first = await submit("good task retry me", repo);
-    await waitFor(() => runOutcome(first).then((s) => (s === "DONE" ? true : undefined)));
+    await waitFor(() =>
+      runOutcome(first).then((s) => (s === "DONE" ? true : undefined)),
+    );
     const r = await fetch(`${base}/runs/${first}/retry`, { method: "POST" });
     expect(r.status).toBe(202);
     const { run_id: newId } = (await r.json()) as { run_id: string };
     expect(newId).not.toBe(first);
-    await waitFor(() => runOutcome(newId).then((s) => (s === "DONE" ? true : undefined)));
+    await waitFor(() =>
+      runOutcome(newId).then((s) => (s === "DONE" ? true : undefined)),
+    );
     const orig = await getJson(`/runs/${first}`);
     expect(orig.body.task).toBe("good task retry me");
   }, 60000);
 
   it("submit validation: missing task and outside allowed roots are 422", async () => {
-    const noTask = await fetch(`${base}/runs`, { method: "POST", body: JSON.stringify({ dir: repo }) });
+    const noTask = await fetch(`${base}/runs`, {
+      method: "POST",
+      body: JSON.stringify({ dir: repo }),
+    });
     expect(noTask.status).toBe(422);
-    const outside = await fetch(`${base}/runs`, { method: "POST", body: JSON.stringify({ task: "x", dir: "/tmp" }) });
+    const outside = await fetch(`${base}/runs`, {
+      method: "POST",
+      body: JSON.stringify({ task: "x", dir: "/tmp" }),
+    });
     expect(outside.status).toBe(422);
     const unknown = await getJson("/runs/zzzzzzzzzz");
     expect(unknown.status).toBe(404);
@@ -196,7 +249,9 @@ describe("service HTTP contracts", () => {
 
   it("events SSE replays stored events for a finished run and closes", async () => {
     const id = await submit("good task events", repo);
-    await waitFor(() => runOutcome(id).then((s) => (s === "DONE" ? true : undefined)));
+    await waitFor(() =>
+      runOutcome(id).then((s) => (s === "DONE" ? true : undefined)),
+    );
     const text = await (await fetch(`${base}/runs/${id}/events`)).text();
     expect(text).toContain("data:");
     expect(text).toContain("step_started");
@@ -205,15 +260,33 @@ describe("service HTTP contracts", () => {
 
   it("token auth: 401 without header, 200 with x-piagentic-token", async () => {
     const opts: ServiceOptions = {
-      storePath: `${repo}-token.db`, port: 0, host: "127.0.0.1", workers: 1,
-      token: "s3cret", allowedRoots: [repo], configPath: cfgPath, sessionFactory: factory,
+      storePath: `${repo}-token.db`,
+      port: 0,
+      host: "127.0.0.1",
+      workers: 1,
+      token: "s3cret",
+      allowedRoots: [repo],
+      configPath: cfgPath,
+      sessionFactory: factory,
     };
     const svc2 = await startService(opts);
     try {
       const b2 = `http://127.0.0.1:${svc2.port}`;
       expect((await fetch(`${b2}/runs`)).status).toBe(401);
-      expect((await fetch(`${b2}/runs`, { headers: { "x-piagentic-token": "wrong" } })).status).toBe(401);
-      expect((await fetch(`${b2}/runs`, { headers: { "x-piagentic-token": "s3cret" } })).status).toBe(200);
+      expect(
+        (
+          await fetch(`${b2}/runs`, {
+            headers: { "x-piagentic-token": "wrong" },
+          })
+        ).status,
+      ).toBe(401);
+      expect(
+        (
+          await fetch(`${b2}/runs`, {
+            headers: { "x-piagentic-token": "s3cret" },
+          })
+        ).status,
+      ).toBe(200);
     } finally {
       await svc2.close();
     }

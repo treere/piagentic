@@ -1,6 +1,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { SessionFactory, SessionLike, SessionRequest } from "../../src/agent-session.js";
+import type {
+  SessionFactory,
+  SessionLike,
+  SessionRequest,
+} from "../../src/agent-session.js";
 
 /**
  * Scripted fake Pi sessions for tests: no network, deterministic.
@@ -73,20 +77,44 @@ class ScriptedSession implements SessionLike {
 
   async prompt(text: string): Promise<void> {
     this.calls++;
-    const rec: RecordedCall = { role: this.req.role, name: this.req.name, prompt: text, req: this.req };
+    const rec: RecordedCall = {
+      role: this.req.role,
+      name: this.req.name,
+      prompt: text,
+      req: this.req,
+    };
     this.rec.started.push(rec);
     const step = await this.script({
-      role: this.req.role, name: this.req.name, cwd: this.req.cwd,
-      prompt: text, sessionCall: this.calls,
+      role: this.req.role,
+      name: this.req.name,
+      cwd: this.req.cwd,
+      prompt: text,
+      sessionCall: this.calls,
     });
-    if (step.hang) return new Promise<void>(() => { /* never settles */ });
+    if (step.hang)
+      return new Promise<void>(() => {
+        /* never settles */
+      });
     if (step.awaitUntil) await step.awaitUntil;
     for (const d of step.deltas ?? []) {
-      this.req.onEvent?.({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: d } });
+      this.req.onEvent?.({
+        type: "message_update",
+        assistantMessageEvent: { type: "text_delta", delta: d },
+      });
     }
     for (const t of step.tools ?? []) {
-      this.req.onEvent?.({ type: "tool_execution_start", toolName: t.name, args: t.args ?? {} });
-      this.req.onEvent?.({ type: "tool_execution_end", toolName: t.name, result: t.result ?? "ok", isError: !!t.isError, durationMs: t.durationMs ?? 1 });
+      this.req.onEvent?.({
+        type: "tool_execution_start",
+        toolName: t.name,
+        args: t.args ?? {},
+      });
+      this.req.onEvent?.({
+        type: "tool_execution_end",
+        toolName: t.name,
+        result: t.result ?? "ok",
+        isError: !!t.isError,
+        durationMs: t.durationMs ?? 1,
+      });
     }
     if (step.writes) {
       for (const [rel, content] of Object.entries(step.writes)) {
@@ -97,18 +125,31 @@ class ScriptedSession implements SessionLike {
     }
     this.req.onEvent?.({
       type: "message_end",
-      message: { role: "assistant", content: [{ type: "text", text: step.text ?? "" }] },
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: step.text ?? "" }],
+      },
     });
     this.text = step.text ?? "";
     this.capturedValue = step.capture;
     if (step.usage) this.usageNow = step.usage;
     this.rec.completed.push(rec);
   }
-  lastText(): string { return this.text; }
-  capturedResult(): unknown { return this.capturedValue; }
-  usage(): { input: number; output: number } { return this.usageNow; }
-  dispose(): void { this.disposed = true; }
-  abort(): void { this.aborted = true; }
+  lastText(): string {
+    return this.text;
+  }
+  capturedResult(): unknown {
+    return this.capturedValue;
+  }
+  usage(): { input: number; output: number } {
+    return this.usageNow;
+  }
+  dispose(): void {
+    this.disposed = true;
+  }
+  abort(): void {
+    this.aborted = true;
+  }
 }
 
 export function scriptedFactory(script: ScriptFn): {
@@ -117,14 +158,30 @@ export function scriptedFactory(script: ScriptFn): {
   completed: RecordedCall[];
   callsFor: (name: string) => RecordedCall[];
 } {
-  const rec = { started: [] as RecordedCall[], completed: [] as RecordedCall[] };
-  const factory: SessionFactory = async (req) => new ScriptedSession(req, script, rec);
-  return { factory, started: rec.started, completed: rec.completed, callsFor: (name) => rec.started.filter((c) => c.name === name) };
+  const rec = {
+    started: [] as RecordedCall[],
+    completed: [] as RecordedCall[],
+  };
+  const factory: SessionFactory = async (req) =>
+    new ScriptedSession(req, script, rec);
+  return {
+    factory,
+    started: rec.started,
+    completed: rec.completed,
+    callsFor: (name) => rec.started.filter((c) => c.name === name),
+  };
 }
 
 export const json = (o: unknown): string => JSON.stringify(o);
 
 /** Adapter for simple text-only scripts: fn(prompt, sessionCall) -> reply text. */
-export function sessionFromScript(req: SessionRequest, script: (text: string, call: number) => string): SessionLike {
-  return new ScriptedSession(req, (ctx) => ({ text: script(ctx.prompt, ctx.sessionCall) }), { started: [], completed: [] });
+export function sessionFromScript(
+  req: SessionRequest,
+  script: (text: string, call: number) => string,
+): SessionLike {
+  return new ScriptedSession(
+    req,
+    (ctx) => ({ text: script(ctx.prompt, ctx.sessionCall) }),
+    { started: [], completed: [] },
+  );
 }

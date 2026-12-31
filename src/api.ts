@@ -1,17 +1,19 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { RunConfig, RunResult } from "./models.js";
-import { runTask, type RunEvent, type RunOptions } from "./orchestrator.js";
-import { resolvePipeline } from "./config.js";
-import { RunStore, type RunRecord } from "./store.js";
 import type { SessionFactory } from "./agent-session.js";
+import { resolvePipeline } from "./config.js";
+import type { RunConfig, RunResult } from "./models.js";
+import { type RunEvent, type RunOptions, runTask } from "./orchestrator.js";
+import { type RunRecord, RunStore } from "./store.js";
 
 export function loadDotEnv(dir: string): Record<string, string> {
   const env: Record<string, string> = {};
   for (const cand of [join(dir, ".env"), join(process.cwd(), ".env")]) {
     if (!existsSync(cand)) continue;
     for (const line of readFileSync(cand, "utf8").split("\n")) {
-      const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+      const m = line.match(
+        /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/,
+      );
       if (m && !(m[1] in env)) env[m[1]] = m[2].replace(/^["']|["']$/g, "");
     }
     break;
@@ -31,8 +33,17 @@ export interface RunTaskOptions {
 }
 
 /** Core entry point (mirrors the original dev-swarm run_task). */
-export async function runTaskEntry(task: string, workspaceDir: string, config: RunConfig, opts: RunTaskOptions): Promise<RunResult> {
-  const pipeline = resolvePipeline(workspaceDir, opts.configPath, config.pipelineName);
+export async function runTaskEntry(
+  task: string,
+  workspaceDir: string,
+  config: RunConfig,
+  opts: RunTaskOptions,
+): Promise<RunResult> {
+  const pipeline = resolvePipeline(
+    workspaceDir,
+    opts.configPath,
+    config.pipelineName,
+  );
   const env = loadDotEnv(workspaceDir);
   let store: RunStore | null = null;
   if (opts.storePath) store = new RunStore(opts.storePath);
@@ -54,9 +65,21 @@ export async function runTaskEntry(task: string, workspaceDir: string, config: R
     if (store) {
       const rec: RunRecord = {
         result,
-        status: result.outcome === "DONE" ? "DONE" : result.outcome === "CANCELLED" ? "CANCELLED" : result.outcome === "SUSPENDED" ? "AWAITING_HUMAN" : "FAILED",
+        status:
+          result.outcome === "DONE"
+            ? "DONE"
+            : result.outcome === "CANCELLED"
+              ? "CANCELLED"
+              : result.outcome === "SUSPENDED"
+                ? "AWAITING_HUMAN"
+                : "FAILED",
         promoted: false,
-        request: { task, workspaceDir, config, configPath: opts.configPath ?? null },
+        request: {
+          task,
+          workspaceDir,
+          config,
+          configPath: opts.configPath ?? null,
+        },
       };
       store.upsertRun(rec);
     }

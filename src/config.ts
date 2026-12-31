@@ -1,12 +1,21 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join, resolve, dirname } from "node:path";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  readFileSync as rf,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { readFileSync as rf } from "node:fs";
 
 interface McpServerDef {
-  command?: string; args?: string[]; url?: string; tools?: string[];
-  env?: Record<string, string>; headers?: Record<string, string>;
-  cwd?: string; description?: string;
+  command?: string;
+  args?: string[];
+  url?: string;
+  tools?: string[];
+  env?: Record<string, string>;
+  headers?: Record<string, string>;
+  cwd?: string;
+  description?: string;
 }
 export interface AgentDef {
   name: string;
@@ -41,7 +50,12 @@ export interface StepDef {
   gateOnTimeout: "abort" | "approve";
   gateReviseFrom: string;
 }
-interface DoneWhen { plan: boolean; testsPassed: boolean; approved: boolean; committed: boolean }
+interface DoneWhen {
+  plan: boolean;
+  testsPassed: boolean;
+  approved: boolean;
+  committed: boolean;
+}
 interface ProjectConfig {
   worktreeSupported: boolean;
   worktreeDefault: boolean;
@@ -69,22 +83,42 @@ const DEFAULT_AGENT_SYSTEM_PROMPTS: Record<string, string> = {
   planner: "You are a senior planner. Respond with a concise engineering plan.",
   coder: "You are a senior engineer. Make the smallest complete code change.",
   tester: "You are a meticulous tester. Report command results exactly.",
-  reviewer: "You are a strict reviewer. Approve only verified, minimal changes.",
-  integrator: "You are a careful release engineer. Commit cleanly or fail loudly.",
+  reviewer:
+    "You are a strict reviewer. Approve only verified, minimal changes.",
+  integrator:
+    "You are a careful release engineer. Commit cleanly or fail loudly.",
 };
 
 const DEFAULT_PROJECT: ProjectConfig = {
-  worktreeSupported: true, worktreeDefault: false, commitToBase: false,
-  cleanupOnFailure: false, pauseQueueOnFailure: false, onFailure: [], baseBranch: "",
-  autoMergeBelow: "off", coderCheck: [], coderWriteTools: true, reasoningEffort: "",
+  worktreeSupported: true,
+  worktreeDefault: false,
+  commitToBase: false,
+  cleanupOnFailure: false,
+  pauseQueueOnFailure: false,
+  onFailure: [],
+  baseBranch: "",
+  autoMergeBelow: "off",
+  coderCheck: [],
+  coderWriteTools: true,
+  reasoningEffort: "",
 };
 
 function record(v: unknown): Record<string, unknown> {
-  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  return v && typeof v === "object" && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : {};
 }
-function str(v: unknown, d = ""): string { return typeof v === "string" ? v : d; }
-function strArr(v: unknown): string[] { return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; }
-function bool(v: unknown, d: boolean): boolean { return typeof v === "boolean" ? v : d; }
+function str(v: unknown, d = ""): string {
+  return typeof v === "string" ? v : d;
+}
+function strArr(v: unknown): string[] {
+  return Array.isArray(v)
+    ? v.filter((x): x is string => typeof x === "string")
+    : [];
+}
+function bool(v: unknown, d: boolean): boolean {
+  return typeof v === "boolean" ? v : d;
+}
 
 function inlineFile(baseDir: string | null, ref: string): string {
   if (!baseDir || !ref) return "";
@@ -92,10 +126,17 @@ function inlineFile(baseDir: string | null, ref: string): string {
   return existsSync(p) ? rf(p, "utf8") : "";
 }
 
-export function parsePipeline(text: string, source: string, baseDir: string | null = null): PipelineConfig {
+export function parsePipeline(
+  text: string,
+  source: string,
+  baseDir: string | null = null,
+): PipelineConfig {
   let raw: Record<string, unknown>;
-  try { raw = parseToml(text) as Record<string, unknown>; }
-  catch (e) { throw new Error(`invalid TOML in ${source}: ${(e as Error).message}`); }
+  try {
+    raw = parseToml(text) as Record<string, unknown>;
+  } catch (e) {
+    throw new Error(`invalid TOML in ${source}: ${(e as Error).message}`);
+  }
 
   const agents: AgentDef[] = ((raw.agents as unknown[]) ?? []).map((a) => {
     const r = record(a);
@@ -113,33 +154,50 @@ export function parsePipeline(text: string, source: string, baseDir: string | nu
     }
     if (skillDocs.length) prompt = `${prompt}\n\n${skillDocs.join("\n\n")}`;
     return {
-      name: str(r.name), role, purpose: str(r.purpose),
+      name: str(r.name),
+      role,
+      purpose: str(r.purpose),
       systemPrompt: prompt || (DEFAULT_AGENT_SYSTEM_PROMPTS[role] ?? ""),
       tools: strArr(r.tools),
       model: str(r.model) || null,
       fallbackModel: str(r.fallback_model) || null,
-      skills: strArr(r.skills), mcp: strArr(r.mcp),
+      skills: strArr(r.skills),
+      mcp: strArr(r.mcp),
       writeTools: typeof r.write_tools === "boolean" ? r.write_tools : null,
       nativeTools: str(r.native_tools, "auto"),
       reasoningEffort: str(r.reasoning_effort),
-      toolCallsLimit: typeof r.tool_calls_limit === "number" ? r.tool_calls_limit : null,
-      historyMaxTurns: typeof r.history_max_turns === "number" ? r.history_max_turns : null,
+      toolCallsLimit:
+        typeof r.tool_calls_limit === "number" ? r.tool_calls_limit : null,
+      historyMaxTurns:
+        typeof r.history_max_turns === "number" ? r.history_max_turns : null,
     };
   });
-  for (const a of agents) if (!a.name) throw new Error(`agent without name in ${source}`);
+  for (const a of agents)
+    if (!a.name) throw new Error(`agent without name in ${source}`);
 
   const steps: StepDef[] = ((raw.steps as unknown[]) ?? []).map((s) => {
     const r = record(s);
     return {
-      name: str(r.name), uses: str(r.uses, "command"), argv: strArr(r.argv),
-      onFail: str(r.on_fail, "abort") === "retry_step" ? "abort" as const : "abort" as const,
-      retryFrom: str(r.retry_from), retry: typeof r.retry === "number" ? r.retry : null,
-      phase: str(r.phase), verify: bool(r.verify, false),
-      model: str(r.model) || null, when: str(r.when),
+      name: str(r.name),
+      uses: str(r.uses, "command"),
+      argv: strArr(r.argv),
+      onFail:
+        str(r.on_fail, "abort") === "retry_step"
+          ? ("abort" as const)
+          : ("abort" as const),
+      retryFrom: str(r.retry_from),
+      retry: typeof r.retry === "number" ? r.retry : null,
+      phase: str(r.phase),
+      verify: bool(r.verify, false),
+      model: str(r.model) || null,
+      when: str(r.when),
       gate: bool(r.gate, false),
       gatePrompt: str(r.gate_prompt),
       gateTimeout: typeof r.gate_timeout === "number" ? r.gate_timeout : 0,
-      gateOnTimeout: str(r.gate_on_timeout, "abort") === "approve" ? "approve" as const : "abort" as const,
+      gateOnTimeout:
+        str(r.gate_on_timeout, "abort") === "approve"
+          ? ("approve" as const)
+          : ("abort" as const),
       gateReviseFrom: str(r.gate_revise_from),
     } as StepDef;
   });
@@ -148,26 +206,39 @@ export function parsePipeline(text: string, source: string, baseDir: string | nu
     if (str(record(s).on_fail) === "retry_step") steps[i].onFail = "retry_step";
     const policy = str(record(s).gate_on_timeout);
     if (policy && policy !== "abort" && policy !== "approve") {
-      throw new Error(`invalid gate_on_timeout '${policy}' in step '${steps[i].name}': expected abort|approve`);
+      throw new Error(
+        `invalid gate_on_timeout '${policy}' in step '${steps[i].name}': expected abort|approve`,
+      );
     }
   });
-  for (const s of steps) if (!s.name) throw new Error(`step without name in ${source}`);
+  for (const s of steps)
+    if (!s.name) throw new Error(`step without name in ${source}`);
   for (const s of steps) {
-    if (s.gateTimeout < 0) throw new Error(`invalid gate_timeout in step '${s.name}': must be >= 0`);
+    if (s.gateTimeout < 0)
+      throw new Error(`invalid gate_timeout in step '${s.name}': must be >= 0`);
     if (s.gateReviseFrom && !steps.some((x) => x.name === s.gateReviseFrom)) {
-      throw new Error(`invalid gate_revise_from in step '${s.name}': no step named '${s.gateReviseFrom}'`);
+      throw new Error(
+        `invalid gate_revise_from in step '${s.name}': no step named '${s.gateReviseFrom}'`,
+      );
     }
   }
   for (const s of steps) {
     if (!s.when) continue;
-    try { validateWhen(s.when); }
-    catch (e) { throw new Error(`invalid when in step '${s.name}': ${(e as Error).message} (expression: '${s.when}')`); }
+    try {
+      validateWhen(s.when);
+    } catch (e) {
+      throw new Error(
+        `invalid when in step '${s.name}': ${(e as Error).message} (expression: '${s.when}')`,
+      );
+    }
   }
 
   const dw = record(raw.done_when);
   const doneWhen: DoneWhen = {
-    plan: bool(dw.plan, true), testsPassed: bool(dw.tests_passed, true),
-    approved: bool(dw.approved, true), committed: bool(dw.committed, true),
+    plan: bool(dw.plan, true),
+    testsPassed: bool(dw.tests_passed, true),
+    approved: bool(dw.approved, true),
+    committed: bool(dw.committed, true),
   };
 
   const pr = record(raw.project);
@@ -194,13 +265,19 @@ export function parsePipeline(text: string, source: string, baseDir: string | nu
     const strRecord = (v: unknown): Record<string, string> | undefined => {
       const rec = record(v);
       const out: Record<string, string> = {};
-      for (const [kk, vv] of Object.entries(rec)) if (typeof vv === "string") out[kk] = vv;
+      for (const [kk, vv] of Object.entries(rec))
+        if (typeof vv === "string") out[kk] = vv;
       return Object.keys(out).length ? out : undefined;
     };
     mcpServers[k] = {
-      command: str(r.command) || undefined, args: strArr(r.args) || undefined, url: str(r.url) || undefined,
-      tools: strArr(r.tools) || undefined, env: strRecord(r.env), headers: strRecord(r.headers),
-      cwd: str(r.cwd) || undefined, description: str(r.description) || undefined,
+      command: str(r.command) || undefined,
+      args: strArr(r.args) || undefined,
+      url: str(r.url) || undefined,
+      tools: strArr(r.tools) || undefined,
+      env: strRecord(r.env),
+      headers: strRecord(r.headers),
+      cwd: str(r.cwd) || undefined,
+      description: str(r.description) || undefined,
     };
   }
 
@@ -209,7 +286,10 @@ export function parsePipeline(text: string, source: string, baseDir: string | nu
 
 export function defaultPipelineText(): string {
   const here = dirname(new URL(import.meta.url).pathname);
-  const candidates = [join(here, "default_pipeline.toml"), join(here, "..", "src", "default_pipeline.toml")];
+  const candidates = [
+    join(here, "default_pipeline.toml"),
+    join(here, "..", "src", "default_pipeline.toml"),
+  ];
   for (const c of candidates) if (existsSync(c)) return readFileSync(c, "utf8");
   throw new Error("default_pipeline.toml not found next to config module");
 }
@@ -226,22 +306,34 @@ export const CONFIG_FILE = ".piagentic.toml";
 export const LEGACY_CONFIG_FILE = "devswarm.toml";
 
 export function listNamedPipelines(workspaceDir: string): string[] {
-  const dirs = [join(workspaceDir, CONFIG_DIR, "pipelines"), join(workspaceDir, LEGACY_CONFIG_DIR, "pipelines")];
+  const dirs = [
+    join(workspaceDir, CONFIG_DIR, "pipelines"),
+    join(workspaceDir, LEGACY_CONFIG_DIR, "pipelines"),
+  ];
   const names = new Set<string>();
   for (const d of dirs) {
     if (!existsSync(d)) continue;
-    for (const f of readdirSync(d)) if (f.endsWith(".toml")) names.add(f.replace(/\.toml$/, ""));
+    for (const f of readdirSync(d))
+      if (f.endsWith(".toml")) names.add(f.replace(/\.toml$/, ""));
   }
   return [...names].sort();
 }
 
 /** Resolve pipeline for a workspace. Precedence: explicit path > .piagentic/pipeline.toml > .devswarm/pipeline.toml > .piagentic.toml > devswarm.toml > named > built-in default. */
-export function resolvePipeline(workspaceDir: string, explicitPath?: string | null, pipelineName?: string): PipelineConfig {
+export function resolvePipeline(
+  workspaceDir: string,
+  explicitPath?: string | null,
+  pipelineName?: string,
+): PipelineConfig {
   const ws = resolve(workspaceDir);
   if (explicitPath) {
     const p = resolve(explicitPath);
     if (!existsSync(p)) throw new Error(`pipeline config not found: ${p}`);
-    const cfg = parsePipeline(readFileSync(p, "utf8"), `explicit:${p}`, dirname(p));
+    const cfg = parsePipeline(
+      readFileSync(p, "utf8"),
+      `explicit:${p}`,
+      dirname(p),
+    );
     cfg.source = `explicit:${p}`;
     return cfg;
   }
@@ -251,8 +343,15 @@ export function resolvePipeline(workspaceDir: string, explicitPath?: string | nu
       join(ws, LEGACY_CONFIG_DIR, "pipelines", `${pipelineName}.toml`),
     ];
     const named = candidates.find((c) => existsSync(c));
-    if (!named) throw new Error(`named pipeline '${pipelineName}' not found (looked in ${candidates.join(", ")})`);
-    const cfg = parsePipeline(readFileSync(named, "utf8"), `named:${named}`, dirname(named));
+    if (!named)
+      throw new Error(
+        `named pipeline '${pipelineName}' not found (looked in ${candidates.join(", ")})`,
+      );
+    const cfg = parsePipeline(
+      readFileSync(named, "utf8"),
+      `named:${named}`,
+      dirname(named),
+    );
     cfg.source = `named:${named}`;
     return cfg;
   }
@@ -260,7 +359,11 @@ export function resolvePipeline(workspaceDir: string, explicitPath?: string | nu
   for (const dir of [CONFIG_DIR, LEGACY_CONFIG_DIR]) {
     const dirPipeline = join(ws, dir, "pipeline.toml");
     if (existsSync(dirPipeline)) {
-      const cfg = parsePipeline(readFileSync(dirPipeline, "utf8"), `project:${dirPipeline}`, join(ws, dir));
+      const cfg = parsePipeline(
+        readFileSync(dirPipeline, "utf8"),
+        `project:${dirPipeline}`,
+        join(ws, dir),
+      );
       cfg.source = `project:${dirPipeline}`;
       return cfg;
     }
@@ -268,7 +371,11 @@ export function resolvePipeline(workspaceDir: string, explicitPath?: string | nu
   for (const name of [CONFIG_FILE, LEGACY_CONFIG_FILE]) {
     const flat = join(ws, name);
     if (existsSync(flat)) {
-      const cfg = parsePipeline(readFileSync(flat, "utf8"), `project:${flat}`, ws);
+      const cfg = parsePipeline(
+        readFileSync(flat, "utf8"),
+        `project:${flat}`,
+        ws,
+      );
       cfg.source = `project:${flat}`;
       return cfg;
     }
@@ -292,8 +399,12 @@ export function validateWhen(expr: string): void {
     if (!m) throw new Error(`malformed when condition '${t}'`);
     const [, field, op, val] = m;
     if (field === "kind") {
-      if (op !== "==" && op !== "!=") throw new Error(`operator '${op}' is not supported for kind (use == or !=)`);
-      if (!WHEN_KIND_VALUES.includes(val)) throw new Error(`unknown kind '${val}'`);
+      if (op !== "==" && op !== "!=")
+        throw new Error(
+          `operator '${op}' is not supported for kind (use == or !=)`,
+        );
+      if (!WHEN_KIND_VALUES.includes(val))
+        throw new Error(`unknown kind '${val}'`);
     } else if (!WHEN_RISK_VALUES.includes(val)) {
       throw new Error(`unknown risk '${val}'`);
     }
@@ -303,7 +414,12 @@ export function validateWhen(expr: string): void {
 /** Tiny `when` evaluator: supports `kind == x`, `risk < y`, combined with &&. Unknown exprs evaluate true. */
 export function evalWhen(expr: string, kind: string, risk: string): boolean {
   if (!expr.trim()) return true;
-  const order: Record<string, number> = { low: 0, medium: 1, high: 2, unknown: -1 };
+  const order: Record<string, number> = {
+    low: 0,
+    medium: 1,
+    high: 2,
+    unknown: -1,
+  };
   return expr.split("&&").every((part) => {
     const m = part.trim().match(WHEN_PART_RE);
     if (!m) return true;
@@ -312,18 +428,34 @@ export function evalWhen(expr: string, kind: string, risk: string): boolean {
     const cmp = (order[left] ?? -1) - (order[val] ?? -1);
     const eq = left === val;
     switch (op) {
-      case "==": return eq; case "!=": return !eq;
-      case "<": return cmp < 0; case "<=": return cmp <= 0;
-      case ">": return cmp > 0; case ">=": return cmp >= 0;
-      default: return true;
+      case "==":
+        return eq;
+      case "!=":
+        return !eq;
+      case "<":
+        return cmp < 0;
+      case "<=":
+        return cmp <= 0;
+      case ">":
+        return cmp > 0;
+      case ">=":
+        return cmp >= 0;
+      default:
+        return true;
     }
   });
 }
 
-export function effectiveBaseBranch(requested: string, pipeline: PipelineConfig): string {
+export function effectiveBaseBranch(
+  requested: string,
+  pipeline: PipelineConfig,
+): string {
   return requested || pipeline.project.baseBranch || "";
 }
-export function effectiveWorktree(requested: boolean, pipeline: PipelineConfig): boolean {
+export function effectiveWorktree(
+  requested: boolean,
+  pipeline: PipelineConfig,
+): boolean {
   if (pipeline.project.commitToBase) return false;
   return requested || pipeline.project.worktreeDefault;
 }
