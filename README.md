@@ -113,7 +113,9 @@ Known deviations from `../agentic` (see
 `openspec/changes/archive/2026-12-31-pi-embedded-factory-port/`): no
 heuristic no-model fallback (fails loudly), coder uses Pi native
 edit/write under a guard extension instead of atomic patches,
-compaction is Pi-native. The living spec baseline is in
+compaction is Pi-native, and structured outputs are captured via
+`submit_plan`/`submit_changes`/`submit_review` tools (JSON-text
+fallback if a model never calls them). The living spec baseline is in
 `openspec/specs/`; completed changes are under
 `openspec/changes/archive/`.
 
