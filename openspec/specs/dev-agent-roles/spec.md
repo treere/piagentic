@@ -4,23 +4,11 @@
 TBD - created by archiving change pydantic-ai-dev-swarm. Update Purpose after archive.
 ## Requirements
 ### Requirement: Specialized agents with typed contracts
-The system SHALL implement distinct pydantic-ai agents for planning, coding, testing, reviewing, and integrating, each with a typed dependency set and a validated Pydantic output model.
+Planner, coder and reviewer SHALL be Pi sessions whose structured results (plan, change summary, verdict) are obtained as validated JSON final messages; unparseable output fails the step (retryable per pipeline config). Tester and integrator SHALL remain deterministic code (command runner and git closure) with no model calls.
 
-#### Scenario: Agent returns validated structured output
-- **WHEN** an agent completes its phase
-- **THEN** its result is validated against the phase output model (e.g. plan, test report, review verdict) before the orchestrator consumes it
-
-#### Scenario: Invalid agent output is treated as a phase failure
-- **WHEN** an agent produces output that fails validation or a required tool call errors
-- **THEN** the orchestrator records the failure and applies the phase failure/retry policy
-
-#### Scenario: Agent runs with its configured personality
-- **WHEN** an agent definition provides a purpose and system prompt
-- **THEN** the agent uses them for its model call while keeping its role's typed output contract and tool allowlist
-
-#### Scenario: Agent runs with the effective model from the precedence chain
-- **WHEN** a step, agent definition, and run-level model are set
-- **THEN** the agent's model call uses the step's model first, else the agent definition's, else the run-level model
+#### Scenario: Unparseable structured output fails the step
+- **WHEN** the planner's final message contains no valid JSON object with a summary
+- **THEN** the step fails with an unparseable-output error and the pipeline retry/failure routing applies
 
 ### Requirement: Role responsibilities are separated
 The system SHALL constrain each agent to role-appropriate tools and responsibilities.
@@ -38,11 +26,19 @@ The system SHALL constrain each agent to role-appropriate tools and responsibili
 - **THEN** loading succeeds but the run record notes the widened grant
 
 ### Requirement: Coder applies changes based on plan and feedback
-The system SHALL provide the coder agent with the task, the plan, and any prior test/review feedback for the current run.
+The coder SHALL apply changes by editing files directly with Pi's native `edit`/`write` tools inside the workspace. A guard extension SHALL block writes outside the workspace and anywhere inside `.git`. When the project declares `coder_check`, the coder SHALL additionally receive a `run_check` tool that runs exactly that fixed argv (output capped and secret-redacted). Structured coder output is a JSON final message (`summary`, `changed_files`); changed files are derived from git status when omitted.
 
-#### Scenario: Retry includes failure feedback
-- **WHEN** a run returns to implementation after a failed test or rejected review
-- **THEN** the coder receives the failure details and prior diff context so it can address the reported issues
+#### Scenario: Coder writes within workspace
+- **WHEN** the coder creates or edits a file inside the workspace
+- **THEN** the change lands in the working tree and is committed by the integrator step on the task branch
+
+#### Scenario: Write into .git is blocked
+- **WHEN** the coder attempts to write a path inside `.git` or outside the workspace
+- **THEN** the tool call is blocked by the guard extension with an explanatory reason and the run does not commit that change
+
+#### Scenario: Coder verifies with run_check when configured
+- **WHEN** the project sets `coder_check` argv and the coder calls `run_check`
+- **THEN** exactly that argv runs in the workspace with a timeout and capped, redacted output is returned to the coder
 
 ### Requirement: Agents receive structured context briefs
 The system SHALL provide the coder with a structured brief (plan, latest review verdict, latest test output, recent command outputs, prior failures, and the project memory digest when present) and the reviewer with diff, report, and recent command outputs, instead of a single feedback string. Planner input additionally includes the project memory digest when present.
