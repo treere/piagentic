@@ -48,6 +48,12 @@ and `devswarm.toml` are still honoured. Precedence: `--config` >
 `.piagentic/pipeline.toml` > `.devswarm/pipeline.toml` >
 `.piagentic.toml` > `devswarm.toml` > named pipeline > built-in default.
 
+A workspace `.env` file is loaded per run (workspace first, then cwd
+`.env`) and applied to that run's command/test steps on both the CLI
+and service paths; the real process environment always wins per-key,
+and values never leak between runs. Model credentials are not read
+from `.env` — they come from your Pi auth setup.
+
 ## Human gates: suspend & resume
 
 Any step can declare `gate = true` (or use a standalone
