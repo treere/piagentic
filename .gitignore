@@ -6,3 +6,4 @@ dist/
 .piagentic/
 .piagentic_runs/
 AGENT_RUN.md
+.playwright-cli/

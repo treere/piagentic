@@ -127,6 +127,7 @@ export interface AttemptRecord {
 }
 
 export interface ResumeState {
+  startedAt?: string;
   stepIndex: number;
   iterations: number;
   phaseHistory: string[];

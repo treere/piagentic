@@ -124,6 +124,7 @@ describe("service HTTP contracts", () => {
     expect(proj).toBeTruthy();
     expect(typeof proj.runs).toBe("number");
     expect(proj.runs).toBeGreaterThanOrEqual(1);
+    expect(proj.tokens).toBeGreaterThan(0);
     expect(proj.has_config).toBe(true);
     expect(proj.config_source).toContain("pipeline.toml");
     expect(proj.last_outcome).toBe("DONE");

@@ -216,6 +216,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
   result.pipelineSource = pipeline.source;
   const resume = opts.resume ?? null;
   if (resume) {
+    if (resume.startedAt) result.startedAt = resume.startedAt;
     result.iterations = resume.iterations;
     result.phaseHistory = [...resume.phaseHistory];
     result.plan = resume.plan;
@@ -524,6 +525,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         timeoutPolicy: step.gateOnTimeout, reviseFrom: step.gateReviseFrom || null, snapshot,
       };
       const resumeState: ResumeState = {
+        startedAt: result.startedAt,
         stepIndex, iterations: result.iterations, phaseHistory: [...result.phaseHistory],
         plan: result.plan, testReport: result.testReport, review: result.review,
         tokensUsed: result.tokensUsed, contextPack: cap(contextPack, 12000),

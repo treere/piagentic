@@ -302,6 +302,7 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
             last_outcome: last ? (recs[0].status === "queued" ? "QUEUED" : recs[0].status === "running" ? "RUNNING" : last.outcome) : null,
             missing: !existsSync(p),
             runs: recs.length, run_count: recs.length,
+            tokens: store.stepTokenTotals(p).reduce((a, r) => a + r.input + r.output, 0),
             last_at: last?.startedAt ?? null, last_activity: last?.startedAt ?? null,
             ...cfgInfo,
           };

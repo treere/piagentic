@@ -75,6 +75,19 @@ function duration(a, b) {
   return fmtMs(ms);
 }
 
+function fmtTok(n) {
+  n = Number(n) || 0;
+  if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "k";
+  return String(n);
+}
+
+/** Unwrap an event's payload: stored events nest fields under .data. */
+function evData(e) {
+  const p = e.data && typeof e.data === "object" ? e.data : {};
+  const d = p.data && typeof p.data === "object" ? p.data : p;
+  return { ...p, ...d, step: d.step ?? p.step ?? e.step ?? "" };
+}
+
 function copyText(text, btn) {
   const done = () => { if (btn) { const o = btn.textContent; btn.textContent = "copied"; setTimeout(() => (btn.textContent = o), 1200); } };
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, () => toast("copy failed", true));
@@ -120,7 +133,7 @@ async function showRuns() {
     <div class="toolbar">
       <input id="q" type="search" placeholder="Search task or id…" value="${esc(state.q)}">
       ${["ALL", "RUNNING", "QUEUED", "SUSPENDED", "DONE", "FAILED", "CANCELLED", "INTERRUPTED"].map((s) => `<button class="chip${state.status === s ? " on" : ""}" data-st="${s}">${s}</button>`).join("")}
-    </div><div id="runsBody"><p class="muted">Loading…</p></div>`;
+    </div><div id="statsStrip" class="stats-strip muted"></div><div id="runsBody"><p class="muted">Loading…</p></div>`;
   $("#q").oninput = (e) => { state.q = e.target.value; paintRuns(); };
   view.querySelectorAll(".chip").forEach((c) => (c.onclick = () => { state.status = c.dataset.st; showRuns(); }));
   stopFollow();
@@ -212,14 +225,25 @@ function paintRuns() {
     });
   const body = $("#runsBody");
   if (!body) return;
+  const strip = $("#statsStrip");
+  if (strip) {
+    const all = runsCache;
+    const doneN = all.filter((r) => r.outcome === "DONE").length;
+    const suspN = all.filter((r) => r.outcome === "SUSPENDED" || r.status === "AWAITING_HUMAN").length;
+    const runN = all.filter((r) => r.status === "running" || r.outcome === "RUNNING").length;
+    const tokN = all.reduce((a, r) => a + (Number(r.tokens_used) || 0), 0);
+    strip.textContent = all.length
+      ? `${all.length} run(s) · ${doneN} done (${Math.round(100 * doneN / all.length)}%) · ${runN} running · ${suspN} suspended · ${fmtTok(tokN)} tokens`
+      : "";
+  }
   refreshQueue();
   if (!rows.length) { body.innerHTML = state.project ? `<div class="empty">No runs in this project yet — hit <b>New task</b> to start one.</div>` : `<div class="empty">No runs yet — hit <b>New run</b> to start one.</div>`; return; }
-  body.innerHTML = `<table class="runs"><thead><tr><th>run</th><th>task</th><th>outcome</th><th>phase</th><th>iters</th><th>age</th><th>took</th></tr></thead><tbody>` +
+  body.innerHTML = `<table class="runs"><thead><tr><th>run</th><th>task</th><th>outcome</th><th>phase</th><th>iters</th><th>tok</th><th>age</th><th>took</th></tr></thead><tbody>` +
     rows.map((r) => `<tr data-run="${r.run_id}">
       <td class="mono">${r.run_id} <button class="copy" data-copy="${r.run_id}" title="copy run id">⧉</button></td>
       <td><span class="task-cell" title="${esc(r.task)}">${esc(r.task)}</span></td>
       <td><span class="pill ${r.outcome}">${r.outcome}${r.outcome === "QUEUED" && r.queue_position ? " #" + r.queue_position : ""}</span></td>
-      <td class="mono" title="${esc(r.phase || "")}">${esc(r.current_step || r.phase)}</td><td>${r.iterations}</td>
+      <td class="mono" title="${esc(r.phase || "")}">${esc(r.current_step || r.phase)}</td><td>${r.iterations}</td><td class="mono">${fmtTok(r.tokens_used)}</td>
       <td class="muted" title="${esc(r.created_at || "")}">${timeago(r.created_at)}</td>
       <td class="muted">${duration(r.started_at || r.created_at, r.finished_at)}</td></tr>`).join("") + `</tbody></table>`;
   body.querySelectorAll("tr[data-run]").forEach((tr) => (tr.onclick = (e) => {
@@ -255,7 +279,7 @@ async function showProjects() {
       <dl class="kv">
         <dt>path</dt><dd class="mono">${esc(p.path)} <button class="copy" data-copy="${esc(p.path)}" title="copy path">⧉</button></dd>
         <dt>config</dt><dd>${p.has_config ? `<span class="mono">${esc(p.config_source)}</span>` : `<span class="muted">none — default pipeline</span>`}</dd>
-        <dt>runs</dt><dd>${p.runs}${p.last_at ? ` · last ${timeago(p.last_at)}` : ""}</dd>
+        <dt>runs</dt><dd>${p.runs}${p.last_at ? ` · last ${timeago(p.last_at)}` : ""}${p.tokens ? ` · ${fmtTok(p.tokens)} tok` : ""}</dd>
       </dl>
     </div>`).join("");
   body.querySelectorAll(".proj").forEach((c) => {
@@ -334,7 +358,7 @@ async function showProject(id) {
     <div class="toolbar">
       <input id="q" type="search" placeholder="Search task or id…" value="${esc(state.q)}">
       ${["ALL", "RUNNING", "QUEUED", "SUSPENDED", "DONE", "FAILED", "CANCELLED", "INTERRUPTED"].map((s) => `<button class="chip${state.status === s ? " on" : ""}" data-st="${s}">${s}</button>`).join("")}
-    </div><div id="runsBody"><p class="muted">Loading…</p></div>`;
+    </div><div id="statsStrip" class="stats-strip muted"></div><div id="runsBody"><p class="muted">Loading…</p></div>`;
   loadMemory(id);
   loadConfig(id);
   const cp = $("#configPipeline");
@@ -362,7 +386,7 @@ function stepperFor(runId, currentStep, outcome, history) {
   const order = [], lastState = {};
   const note = (name, st) => { if (!name) return; if (!(name in lastState)) order.push(name); lastState[name] = st; };
   for (const e of evs) {
-    const d = typeof e.data === "object" ? e.data : {};
+    const d = evData(e);
     if (e.kind === "step_started") note(d.step, "current");
     else if (e.kind === "step") note(d.step, d.ok === false ? "failed" : "done");
     else if (e.kind === "step_skipped") note(d.step, "skipped");
@@ -376,7 +400,8 @@ function stepperFor(runId, currentStep, outcome, history) {
     const hist = history || [];
     const last = hist[hist.length - 1];
     const extra = hist.filter((pp) => !CANONL.includes(pp) && pp !== "done" && pp !== "failed" && pp !== "cancelled");
-    const phases = [...CANONL, ...extra.filter((pp, i) => extra.indexOf(pp) === i)];
+    const present = CANONL.filter((pp) => hist.includes(pp));
+    const phases = [...(present.length ? present : CANONL), ...extra.filter((pp, i) => extra.indexOf(pp) === i)];
     return `<div class="stepper">` + phases.map((pp) => {
       let cls = "";
       if (hist.includes(pp) && !(terminal && pp === last && outcome !== "DONE")) cls = "done";
@@ -536,10 +561,10 @@ function paintSteps(runId) {
   if (!box) return;
   const evs = state.events[runId] || [];
   const argvBy = {};
-  for (const e of evs) { const d2 = typeof e.data === "object" ? e.data : {}; if (e.kind === "step_started" && d2.argv) argvBy[d2.step] = d2.argv.join(" "); }
+  for (const e of evs) { const d2 = evData(e); if (e.kind === "step_started" && d2.argv) argvBy[d2.step] = d2.argv.join(" "); }
   const pills = [];
   for (const e of evs) {
-    const d = typeof e.data === "object" ? e.data : {};
+    const d = evData(e);
     if (e.kind === "step") {
       const ok = d.ok === false ? "bad" : "ok";
       const model = (d.step_kind || "").startsWith("agent") ? (d.model || "unknown") : "";
@@ -553,7 +578,7 @@ function paintSteps(runId) {
   const lastStart = evs.map((e, i) => (e.kind === "step_started" ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
   const active = lastStart >= 0 && !evs.slice(lastStart + 1).some((e) => e.kind === "step") ? evs[lastStart] : null;
   if (active) {
-    const d = typeof active.data === "object" ? active.data : {};
+    const d = evData(active);
     const model = (d.step_kind || "").startsWith("agent") ? (d.model || "unknown") : "";
     const meta = [d.step || d.step_kind || "", d.step ? d.step_kind : "", model, "running…"].filter(Boolean).join(" · ");
     pills.push(`<span class="pill RUNNING" title="${esc(d.step || "")}">${esc(meta)}</span>`);

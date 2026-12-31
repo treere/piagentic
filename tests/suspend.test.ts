@@ -112,6 +112,9 @@ describe("suspend + resume (orchestrator)", () => {
       humanGate: async () => ({ decision: "approve" }),
     });
     expect(resumed.outcome).toBe("DONE");
+    // Wall-clock duration must span the suspension, not restart at resume.
+    expect(suspended.suspension!.resume.startedAt).toBe(suspended.startedAt);
+    expect(resumed.startedAt).toBe(suspended.startedAt);
     expect(prompts.some((p) => p.includes("use the existing helper"))).toBe(true);
     const shown = git(repo, "show", `${suspended.integration.branch}:code.txt`);
     expect(shown).toContain("done");
