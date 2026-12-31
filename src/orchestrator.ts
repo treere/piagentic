@@ -271,7 +271,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         const added = git.git(ws, ["worktree", "add", worktreePath, cp.branch]);
         if (added.status !== 0) throw new Error(`failed to restore worktree for branch '${cp.branch}': ${added.stderr.trim()}`);
         execWs = worktreePath;
-      } else if (!pipeline.project.commitToBase) {
+      } else if (!pipeline.project.commitToBase || cp.tempBranch) {
         if (git.branchExists(ws, cp.branch)) {
           if (git.currentBranch(ws) !== cp.branch) git.checkoutBranch(ws, cp.branch);
         } else {
@@ -478,17 +478,37 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         if (!git.isClean(execWs)) {
           git.commitAll(execWs, `wip(${result.runId}): checkpoint before gate ${step.name}`);
         }
-        checkpoint = {
-          branch: taskBranch || git.currentBranch(execWs),
-          commit: git.headCommit(execWs),
-          baseCommit: result.integration.baseCommit,
-          originalBranch,
-          worktree: !!worktreePath,
-        };
-        result.integration.branch = checkpoint.branch;
-        if (!checkpoint.worktree && !pipeline.project.commitToBase && originalBranch && git.currentBranch(ws) !== originalBranch) {
-          git.checkoutBranch(ws, originalBranch);
+        const head = git.headCommit(execWs);
+        if (pipeline.project.commitToBase && !worktreePath) {
+          // Release the real branch cleanly: park the checkpoint on a temp
+          // wip branch and move the current branch back to baseCommit, so
+          // other runs can proceed on it while this one is suspended.
+          const tempBranch = `agent/${result.runId}-wip`;
+          if (git.branchExists(ws, tempBranch)) git.git(ws, ["branch", "-f", tempBranch, head]);
+          else git.createBranch(ws, tempBranch, head);
+          const orig = originalBranch || git.currentBranch(ws);
+          if (git.currentBranch(ws) === tempBranch) {
+            git.checkoutBranch(ws, orig);
+          } else if (result.integration.baseCommit && result.integration.baseCommit !== head) {
+            git.git(ws, ["reset", "--hard", result.integration.baseCommit]);
+          }
+          checkpoint = {
+            branch: tempBranch, commit: head, baseCommit: result.integration.baseCommit,
+            originalBranch: orig, worktree: false, tempBranch: true,
+          };
+        } else {
+          checkpoint = {
+            branch: taskBranch || git.currentBranch(execWs),
+            commit: head,
+            baseCommit: result.integration.baseCommit,
+            originalBranch,
+            worktree: !!worktreePath,
+          };
+          if (!checkpoint.worktree && !pipeline.project.commitToBase && originalBranch && git.currentBranch(ws) !== originalBranch) {
+            git.checkoutBranch(ws, originalBranch);
+          }
         }
+        result.integration.branch = checkpoint.branch;
       }
       const gate: GateState = {
         step: step.name, stepIndex, kind, prompt: step.gatePrompt,
@@ -624,6 +644,32 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
               const mc = git.mergeBranch(ws, result.integration.branch, target, `Merge ${result.integration.branch} (${result.runId})`);
               result.integration.merged = true; result.integration.mergedInto = target; result.integration.mergeCommit = mc;
             } catch (e) { result.warnings.push(`auto-merge failed: ${(e as Error).message}`); }
+          }
+        }
+        // Resumed commit_to_base run: its commits live on the temp wip branch
+        // created at suspend time. Fast-forward the original branch onto it;
+        // if the original branch moved meanwhile, fail cleanly with the
+        // temp branch preserved for a manual merge.
+        if (resume?.checkpoint?.tempBranch && pipeline.project.commitToBase) {
+          const tempBranch = taskBranch;
+          const orig = originalBranch || resume.checkpoint.originalBranch;
+          try {
+            git.checkoutBranch(execWs, orig);
+            const m = git.git(execWs, ["merge", "--ff-only", tempBranch]);
+            if (m.status !== 0) {
+              git.checkoutBranch(execWs, tempBranch);
+              result.integration.error = `cannot fast-forward '${orig}' to '${tempBranch}' (branch moved during suspension); temp branch preserved for manual merge`;
+              result.warnings.push(result.integration.error);
+              result.integration.branch = tempBranch;
+              return { ok: false, error: result.integration.error, outputTail: "" };
+            }
+            result.integration.merged = true;
+            result.integration.mergedInto = orig;
+            result.integration.commit = git.headCommit(execWs);
+            result.integration.branch = orig;
+          } catch (e) {
+            result.integration.error = (e as Error).message;
+            return { ok: false, error: result.integration.error, outputTail: "" };
           }
         }
         return { ok: true, error: "", outputTail: "" };

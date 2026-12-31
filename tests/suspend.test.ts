@@ -41,7 +41,7 @@ function coderFactory(prompts?: string[]): SessionFactory {
     return {
       async prompt(t: string) {
         prompts?.push(t);
-        const file = t.includes("other") ? "other.txt" : "code.txt";
+        const file = t.includes("Task: other") ? "other.txt" : "code.txt";
         writeFileSync(join(req.cwd, file), "done\n");
         text = JSON.stringify({ summary: "ok", changed_files: [file] });
       },
@@ -251,6 +251,67 @@ describe("executor + service suspend/resume", () => {
     expect(failed.result.error).toContain("approval timeout");
     const evs = store.listEvents(rec.result.runId, 0, 1000).map((x) => x.event);
     expect(evs.some((e) => e.kind === "approval_timeout")).toBe(true);
+    store.close();
+  }, 60000);
+
+  const CTB_PIPELINE = `${GATED_PIPELINE}\n[project]\ncommit_to_base = true\n`;
+  const wipBranch = (repo: string) => git(repo, "branch", "--list", "agent/*-wip").trim().split("\n").map((s) => s.trim()).filter(Boolean)[0];
+
+  it("commit_to_base: suspend parks checkpoint on a temp branch, resume fast-forwards", async () => {
+    const repo = makeRepo();
+    const cfgPath = join(repo, "pipeline.toml");
+    writeFileSync(cfgPath, CTB_PIPELINE);
+    git(repo, "add", "-A"); git(repo, "commit", "-m", "pipeline");
+    const baseCommit = git(repo, "rev-parse", "main").trim();
+    const store = new RunStore(`${repo}-runs.db`);
+    const exec = new Executor(store, coderFactory(), 2, cfgPath);
+    const rec = exec.submit({ task: "Add code", workspaceDir: repo, config: { ...DEFAULT_RUN_CONFIG }, configPath: cfgPath });
+    await waitFor(() => store.getRun(rec.result.runId)?.status === "AWAITING_HUMAN" || undefined);
+    // Workspace released cleanly: back on main at the pre-run commit, temp branch holds the checkpoint.
+    expect(git(repo, "branch", "--show-current").trim()).toBe("main");
+    expect(git(repo, "rev-parse", "main").trim()).toBe(baseCommit);
+    expect(git(repo, "status", "--porcelain").trim()).toBe("");
+    const temp = wipBranch(repo);
+    expect(temp).toBeTruthy();
+
+    expect(exec.answer(rec.result.runId, { decision: "approve" }).ok).toBe(true);
+    const done = await waitFor(() => {
+      const r = store.getRun(rec.result.runId);
+      return r?.status === "DONE" ? r : undefined;
+    });
+    expect(done.result.integration.mergedInto).toBe("main");
+    expect(git(repo, "show", "main:code.txt")).toContain("done");
+    expect(git(repo, "log", "--merges", "--oneline", `${baseCommit}..main`).trim()).toBe("");
+    expect(git(repo, "branch", "--show-current").trim()).toBe("main");
+    store.close();
+  }, 60000);
+
+  it("commit_to_base: branch moved during suspension fails integrate cleanly, temp branch preserved", async () => {
+    const repo = makeRepo();
+    const cfgPath = join(repo, "pipeline.toml");
+    writeFileSync(cfgPath, CTB_PIPELINE);
+    git(repo, "add", "-A"); git(repo, "commit", "-m", "pipeline");
+    const store = new RunStore(`${repo}-runs.db`);
+    const exec = new Executor(store, coderFactory(), 2, cfgPath);
+    const rec = exec.submit({ task: "Add code", workspaceDir: repo, config: { ...DEFAULT_RUN_CONFIG }, configPath: cfgPath });
+    await waitFor(() => store.getRun(rec.result.runId)?.status === "AWAITING_HUMAN" || undefined);
+    const temp = wipBranch(repo);
+    expect(temp).toBeTruthy();
+
+    // Another run commits to main while the first is suspended.
+    const rec2 = exec.submit({ task: "other task", workspaceDir: repo, config: { ...DEFAULT_RUN_CONFIG, skipApprovals: true }, configPath: cfgPath });
+    await waitFor(() => store.getRun(rec2.result.runId)?.status === "DONE" || undefined);
+    expect(git(repo, "show", "main:other.txt")).toContain("done");
+
+    expect(exec.answer(rec.result.runId, { decision: "approve" }).ok).toBe(true);
+    const failed = await waitFor(() => {
+      const r = store.getRun(rec.result.runId);
+      return r?.status === "FAILED" ? r : undefined;
+    });
+    expect(failed.result.error).toContain("cannot fast-forward");
+    expect(failed.result.integration.branch).toBe(temp);
+    expect(git(repo, "show", `${temp}:code.txt`)).toContain("done");
+    expect(git(repo, "show", "main:code.txt")).toBe("");
     store.close();
   }, 60000);
 

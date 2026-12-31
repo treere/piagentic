@@ -94,6 +94,8 @@ export interface CheckpointInfo {
   baseCommit: string;
   originalBranch: string;
   worktree: boolean;
+  /** commit_to_base runs checkpoint onto a temp wip branch so the real branch can be released cleanly. */
+  tempBranch?: boolean;
 }
 
 export interface GateSnapshot {
