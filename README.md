@@ -52,7 +52,10 @@ A workspace `.env` file is loaded per run (workspace first, then cwd
 `.env`) and applied to that run's command/test steps on both the CLI
 and service paths; the real process environment always wins per-key,
 and values never leak between runs. Model credentials are not read
-from `.env` — they come from your Pi auth setup.
+from `.env` — they come from your Pi auth setup. Runs also take a
+cross-process workspace lock (a per-workspace lock file in the OS temp
+dir, stolen automatically when the holder process is gone), so a CLI
+run and a service run on the same repo can no longer interleave.
 
 ## Human gates: suspend & resume
 
