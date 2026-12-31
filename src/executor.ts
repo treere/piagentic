@@ -4,6 +4,7 @@ import type { SessionFactory } from "./agent-session.js";
 import { RunStore, memoryDigest, type RunRecord, type StoredRequest } from "./store.js";
 import { resolvePipeline } from "./config.js";
 import { redactSecrets } from "./util.js";
+import { loadDotEnv } from "./api.js";
 
 interface ActiveRun {
   controller: AbortController;
@@ -250,6 +251,7 @@ export class Executor {
         pipeline,
         sessionFactory: this.sessionFactory,
         signal: controller.signal,
+        env: loadDotEnv(req.workspaceDir),
         memoryDigest: memoryDigest(this.store, req.workspaceDir),
         onEvent: (e) => onEvent({ ...e, runId }),
         resume: rec0.resume ?? undefined,

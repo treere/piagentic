@@ -143,7 +143,8 @@ function parseJsonObject(text: string): Record<string, unknown> | null {
 
 function runArgv(cwd: string, argv: string[], timeoutSec: number, env?: Record<string, string>): Promise<{ exit: number | null; output: string }> {
   return new Promise((res) => {
-    const child = spawn(argv[0], argv.slice(1), { cwd, env: { ...process.env, ...env } });
+    // Real process env wins per-key over workspace .env file values.
+    const child = spawn(argv[0], argv.slice(1), { cwd, env: { ...env, ...process.env } });
     let out = "";
     const timer = setTimeout(() => { child.kill("SIGKILL"); }, timeoutSec * 1000);
     child.stdout.on("data", (d) => { out += String(d); if (out.length > 200_000) out = out.slice(-200_000); });
