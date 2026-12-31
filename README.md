@@ -57,6 +57,20 @@ cross-process workspace lock (a per-workspace lock file in the OS temp
 dir, stolen automatically when the holder process is gone), so a CLI
 run and a service run on the same repo can no longer interleave.
 
+## Run artifacts
+
+Each run records typed artifacts on its result: `Plan` (planner:
+summary, kind, steps, files to touch — the latter drives the shared
+context pack), `TestReport` (tester and `verify = true` command steps),
+`ReviewVerdict` (reviewer, after deterministic risk floors are applied
+on top of the model's verdict), and `IntegrationResult` (integrator's
+git closure: branch, commits, push/PR facts). The coder has no stored
+artifact by design: its changes are read back from `git status`, never
+trusted from model output. Internal state types track retry attempts
+(`AttemptRecord` lines in the coder brief), gate checkpoints
+(`CheckpointInfo`), and suspended-run resumption (`ResumeState`,
+stored once under `result.suspension` together with its `GateState`).
+
 ## Human gates: suspend & resume
 
 Any step can declare `gate = true` (or use a standalone
