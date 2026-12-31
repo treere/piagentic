@@ -1,7 +1,8 @@
 node_modules/
 dist/
 *.db
-.dev_swarm.db
-.dev_swarm/
+*.db-wal
+*.db-shm
+.piagentic/
+.piagentic_runs/
 AGENT_RUN.md
-.dev_swarm_runs/

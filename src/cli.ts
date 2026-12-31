@@ -145,7 +145,7 @@ function baseConfig(args: Args): RunConfig {
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   const args = parseArgs(argv);
   const cmd = args._[0] ?? "help";
-  const dbPath = get(args, "db", ".dev_swarm.db");
+  const dbPath = get(args, "db", ".piagentic.db");
   const server = get(args, "server");
 
   switch (cmd) {
@@ -156,7 +156,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const { piSessionFactory } = await import("./agent-session.js");
       const result = await runTaskEntry(task, dir, baseConfig(args), {
         configPath: get(args, "config") || null,
-        storePath: get(args, "store-dir", ".dev_swarm_runs") ? join(get(args, "store-dir", ".dev_swarm_runs"), "runs.db") : dbPath,
+        storePath: get(args, "store-dir", ".piagentic_runs") ? join(get(args, "store-dir", ".piagentic_runs"), "runs.db") : dbPath,
         sessionFactory: piSessionFactory,
         humanGate: stdinGate,
         onEvent: (e) => { if (e.kind === "step_started") console.error(`[${result0(e)}] ${e.step}`); },
@@ -378,7 +378,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
 
 Usage:
   piagentic run --task "..." --dir /path/to/repo [--config f.toml] [--model provider/id] [--push] [--open-pr] [--worktree]
-  piagentic serve [--port 8765] [--host 127.0.0.1] [--db .dev_swarm.db] [--workers N] [--allowed-root DIR]...
+  piagentic serve [--port 8765] [--host 127.0.0.1] [--db .piagentic.db] [--workers N] [--allowed-root DIR]...
   piagentic submit --task "..." --dir ./repo [--server URL]
   piagentic watch <run-id> [--server URL]
   piagentic status <run-id> [--db f] [--server URL]

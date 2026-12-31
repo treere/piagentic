@@ -32,7 +32,7 @@ piagentic run --task "Add retry to the API client" --dir /path/to/repo
 piagentic run --task "..." --dir /path/to/repo --model anthropic/claude-sonnet-4-5 --push --open-pr
 
 # service + dashboard
-piagentic serve --port 8765 --db .dev_swarm.db
+piagentic serve --port 8765 --db .piagentic.db
 piagentic submit --task "..." --dir /path/to/repo --server http://127.0.0.1:8765
 piagentic watch <run-id> --server http://127.0.0.1:8765
 

@@ -283,6 +283,8 @@ describe("executor + service suspend/resume", () => {
     expect(git(repo, "show", "main:code.txt")).toContain("done");
     expect(git(repo, "log", "--merges", "--oneline", `${baseCommit}..main`).trim()).toBe("");
     expect(git(repo, "branch", "--show-current").trim()).toBe("main");
+    // Temp wip branch is cleaned up after a successful fast-forward.
+    expect(wipBranch(repo)).toBeFalsy();
     store.close();
   }, 60000);
 

@@ -100,7 +100,7 @@ export async function createMcpControlServer(opts: { storePath: string; allowedR
 
 export async function main(argv = process.argv.slice(2)): Promise<void> {
   const allowedRoots: string[] = [];
-  let db = ".dev_swarm.db";
+  let db = ".piagentic.db";
   let transport = "stdio";
   let host = "127.0.0.1";
   let port = 8766;

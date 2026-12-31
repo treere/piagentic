@@ -5,7 +5,6 @@
   "type": "module",
   "bin": {
     "piagentic": "./dist/cli.js",
-    "dev-swarm": "./dist/cli.js",
     "piagentic-mcp": "./dist/mcp-server.js"
   },
   "scripts": {

@@ -239,7 +239,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
     result.error = msg;
     result.finishedAt = new Date().toISOString();
     if (pipeline.project.cleanupOnFailure && !worktreePath) {
-      const note = git.stashLeftovers(execWs, `devswarm-${result.runId}`);
+      const note = git.stashLeftovers(execWs, `piagentic-${result.runId}`);
       if (note) result.warnings.push(note);
     }
     if (pipeline.project.onFailure.length) {
@@ -667,6 +667,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
             result.integration.mergedInto = orig;
             result.integration.commit = git.headCommit(execWs);
             result.integration.branch = orig;
+            try { git.deleteBranch(ws, tempBranch); } catch { /* ref cleanup is best-effort */ }
           } catch (e) {
             result.integration.error = (e as Error).message;
             return { ok: false, error: result.integration.error, outputTail: "" };

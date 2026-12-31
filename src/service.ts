@@ -122,7 +122,7 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
 
   const authorized = (req: IncomingMessage, url: URL): boolean => {
     if (!opts.token) return true;
-    const header = req.headers["x-piagentic-token"] ?? req.headers["x-devswarm-token"];
+    const header = req.headers["x-piagentic-token"];
     return header === opts.token || url.searchParams.get("token") === opts.token;
   };
 

@@ -31,7 +31,7 @@ export interface RunTaskOptions {
   useMemory?: boolean;
 }
 
-/** Core entry point (mirrors dev_swarm.api.run_task). */
+/** Core entry point (mirrors the original dev-swarm run_task). */
 export async function runTaskEntry(task: string, workspaceDir: string, config: RunConfig, opts: RunTaskOptions): Promise<RunResult> {
   const pipeline = resolvePipeline(workspaceDir, opts.configPath, config.pipelineName);
   const env = loadDotEnv(workspaceDir);
