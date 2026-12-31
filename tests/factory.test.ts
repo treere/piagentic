@@ -7,7 +7,8 @@ import { runTaskEntry } from "../src/api.js";
 import { RunStore } from "../src/store.js";
 import type { RunEvent } from "../src/orchestrator.js";
 import { DEFAULT_RUN_CONFIG } from "../src/models.js";
-import type { SessionFactory, SessionLike } from "../src/agent-session.js";
+import type { SessionFactory, SessionLike, SessionRequest } from "../src/agent-session.js";
+import { scriptedFactory, sessionFromScript, json } from "./helpers/scripted-pi.js";
 
 function makeRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), "piagentic-repo-"));
@@ -61,35 +62,32 @@ approved = true
 committed = true
 `;
 
-class FakeSession implements SessionLike {
-  private text = "";
-  constructor(private role: string, private cwd: string, private state: { coderCalls: number; reviewerCalls: number }) {}
-  async prompt(_t: string): Promise<void> {
-    if (this.role === "planner") {
-      this.text = JSON.stringify({ summary: "add hello", kind: "feature", steps: ["write file"], files_to_touch: ["hello.txt"], verify_plan: ["node -e ok"] });
-    } else if (this.role === "coder") {
-      this.state.coderCalls++;
-      writeFileSync(join(this.cwd, "hello.txt"), this.state.coderCalls === 1 ? "bad\n" : "hello\n");
-      this.text = JSON.stringify({ summary: "wrote hello", changed_files: ["hello.txt"] });
-    } else if (this.role === "reviewer") {
-      this.state.reviewerCalls++;
-      const content = readFileSync(join(this.cwd, "hello.txt"), "utf8");
-      this.text = content.includes("hello")
-        ? JSON.stringify({ approved: true, comments: "looks good", requested_changes: [], risk: "low", risk_reason: "" })
-        : JSON.stringify({ approved: false, comments: "content is wrong", requested_changes: ["write hello"], risk: "low", risk_reason: "" });
-    }
+const scripted = scriptedFactory(({ role, cwd, sessionCall }) => {
+  const usage = { input: 10, output: 5 };
+  if (role === "planner") {
+    return { usage, text: json({ summary: "add hello", kind: "feature", steps: ["write file"], files_to_touch: ["hello.txt"], verify_plan: ["node -e ok"] }) };
   }
-  lastText(): string { return this.text; }
-  usage() { return { input: 10, output: 5 }; }
-  dispose(): void {}
-  abort(): void {}
-}
+  if (role === "coder") {
+    return {
+      usage,
+      writes: { "hello.txt": sessionCall === 1 ? "bad\n" : "hello\n" },
+      text: json({ summary: "wrote hello", changed_files: ["hello.txt"] }),
+    };
+  }
+  // reviewer
+  const content = readFileSync(join(cwd, "hello.txt"), "utf8");
+  return {
+    usage,
+    text: content.includes("hello")
+      ? json({ approved: true, comments: "looks good", requested_changes: [], risk: "low", risk_reason: "" })
+      : json({ approved: false, comments: "content is wrong", requested_changes: ["write hello"], risk: "low", risk_reason: "" }),
+  };
+});
 
 describe("automatic software factory (fake Pi sessions)", () => {
   let repo: string;
   let cfgPath: string;
-  const state = { coderCalls: 0, reviewerCalls: 0 };
-  const factory: SessionFactory = async (req) => new FakeSession(req.role, req.cwd, state);
+  const factory: SessionFactory = scripted.factory;
 
   beforeAll(() => {
     repo = makeRepo();
@@ -107,7 +105,7 @@ describe("automatic software factory (fake Pi sessions)", () => {
     expect(result.tokensUsed).toBe(45);
     expect(result.plan?.summary).toBe("add hello");
     expect(result.iterations).toBeGreaterThanOrEqual(1); // reviewer rejected first attempt
-    expect(state.coderCalls).toBeGreaterThanOrEqual(2);
+    expect(scripted.callsFor("coder").length).toBeGreaterThanOrEqual(2);
     expect(result.integration.committed).toBe(true);
     expect(result.integration.branch).toMatch(/^agent\//);
     expect(result.integration.commit).toBeTruthy();
@@ -130,16 +128,8 @@ describe("automatic software factory (fake Pi sessions)", () => {
   }, 60000);
 });
 
-function fakeSession(fn: (text: string, call: number) => string): SessionLike {
-  let text = "";
-  let n = 0;
-  return {
-    async prompt(t: string) { n++; text = fn(t, n); },
-    lastText: () => text,
-    usage: () => ({ input: 0, output: 0 }),
-    dispose() {},
-    abort() {},
-  };
+function fakeSession(req: SessionRequest, fn: (text: string, call: number) => string): SessionLike {
+  return sessionFromScript(req, fn);
 }
 
 describe("live agent event enrichment", () => {
@@ -162,25 +152,13 @@ committed = false
     const storePath = `${repo}-store.db`;
     const events: RunEvent[] = [];
     let markerDuringStep: string | null = null;
-    const factory: SessionFactory = async (req) => {
-      let text = "";
-      return {
-        async prompt() {
-          req.onEvent?.({ type: "tool_execution_start", toolCallId: "1", toolName: "edit", args: { path: "hello.txt" } });
-          for (let i = 0; i < 3; i++) {
-            req.onEvent?.({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "abc" } });
-          }
-          req.onEvent?.({ type: "tool_execution_end", toolCallId: "1", toolName: "edit", result: "ok", isError: false, durationMs: 12 });
-          req.onEvent?.({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "wrote it" }] } });
-          writeFileSync(join(req.cwd, "hello.txt"), "hello\n");
-          text = JSON.stringify({ summary: "ok", changed_files: ["hello.txt"] });
-        },
-        lastText: () => text,
-        usage: () => ({ input: 1, output: 1 }),
-        dispose() {},
-        abort() {},
-      };
-    };
+    const { factory } = scriptedFactory(() => ({
+      tools: [{ name: "edit", args: { path: "hello.txt" }, result: "ok", durationMs: 12 }],
+      deltas: ["abc", "abc", "abc"],
+      writes: { "hello.txt": "hello\n" },
+      usage: { input: 1, output: 1 },
+      text: json({ summary: "wrote it", changed_files: ["hello.txt"] }),
+    }));
     const probe = new RunStore(storePath);
     const result = await runTaskEntry("Add hello file", repo, { ...DEFAULT_RUN_CONFIG, maxIterations: 1 }, {
       configPath: cfgPath, sessionFactory: factory, storePath,
@@ -203,7 +181,7 @@ committed = false
     expect(toolEnd?.data?.is_error).toBe(false);
     expect(toolEnd?.data?.duration_ms).toBe(12);
     const assistant = events.find((e) => e.kind === "agent_event" && e.data?.event === "message_end" && e.data?.text);
-    expect(assistant?.data?.text).toBe("wrote it");
+    expect(String(assistant?.data?.text)).toContain("wrote it");
     const progress = events.filter((e) => e.kind === "progress");
     expect(progress.length).toBeGreaterThan(0);
     expect(String(progress[0].data?.text)).toContain("abc");
@@ -234,7 +212,7 @@ committed = false
 `;
     const cfgPath = join(repo, "pipeline.toml");
     writeFileSync(cfgPath, pipeline);
-    const factory: SessionFactory = async (req) => fakeSession(() =>
+    const factory: SessionFactory = async (req) => fakeSession(req, () =>
       JSON.stringify({ summary: "p", kind: "bugfix", steps: [], files_to_touch: [], verify_plan: [] }));
     // Task text heuristically classifies as bugfix and the planner says bugfix,
     // but the operator forced "feature" (the `when` gate is evaluated pre-plan too).
@@ -274,7 +252,7 @@ committed = false
     // the orchestrator treats "no git changes" as coder failure.
     spawnSync("git", ["add", "-A"], { cwd: repo });
     spawnSync("git", ["commit", "-m", "pipeline"], { cwd: repo });
-    const factory: SessionFactory = async (req) => fakeSession((_t, call) => {
+    const factory: SessionFactory = async (req) => fakeSession(req, (_t, call) => {
       if (call === 1) return "not json at all"; // coder fails: no changes, unparseable
       writeFileSync(join(req.cwd, "hello.txt"), "hello\n");
       return JSON.stringify({ summary: "ok", changed_files: ["hello.txt"] });
@@ -315,7 +293,7 @@ phase = "implement"
 argv = ["node", "--input-type=module", "-e", "import {writeFileSync} from 'node:fs'; writeFileSync('marker.txt','x')"]
 when = 'kind == "docs"'
 ${ALL_FALSE}`);
-    const factory: SessionFactory = async () => fakeSession(() => "{}");
+    const factory: SessionFactory = async (req) => fakeSession(req, () => "{}");
     const events: string[] = [];
     const result = await runTaskEntry("Fix the crash", repo, { ...DEFAULT_RUN_CONFIG, taskKind: "feature" }, {
       configPath: cfgPath, sessionFactory: factory,
@@ -336,7 +314,7 @@ phase = "implement"
 on_fail = "retry_step"
 retry_from = "implement"
 ${ALL_FALSE}`);
-    const factory: SessionFactory = async (req) => fakeSession((_t, call) => {
+    const factory: SessionFactory = async (req) => fakeSession(req, (_t, call) => {
       if (call <= 3) return "not json"; // identical failure: no changes, unparseable
       writeFileSync(join(req.cwd, "hello.txt"), "hello\n");
       return JSON.stringify({ summary: "ok", changed_files: ["hello.txt"] });
@@ -359,19 +337,11 @@ name = "implement"
 uses = "agent.coder"
 phase = "implement"
 ${ALL_FALSE}`);
-    const factory: SessionFactory = async (req) => {
-      let text = "";
-      return {
-        async prompt() {
-          writeFileSync(join(req.cwd, "hello.txt"), "hello\n");
-          text = JSON.stringify({ summary: "ok", changed_files: ["hello.txt"] });
-        },
-        lastText: () => text,
-        usage: () => ({ input: 100, output: 50 }),
-        dispose() {},
-        abort() {},
-      };
-    };
+    const { factory } = scriptedFactory(() => ({
+      writes: { "hello.txt": "hello\n" },
+      usage: { input: 100, output: 50 },
+      text: json({ summary: "ok", changed_files: ["hello.txt"] }),
+    }));
     const result = await runTaskEntry("Add hello file", repo, { ...DEFAULT_RUN_CONFIG, maxTokens: 10 }, {
       configPath: cfgPath, sessionFactory: factory,
     });
@@ -398,7 +368,7 @@ tests_passed = false
 approved = false
 committed = true
 `);
-    const factory: SessionFactory = async (req) => fakeSession(() => {
+    const factory: SessionFactory = async (req) => fakeSession(req, () => {
       writeFileSync(join(req.cwd, "hello.txt"), "hello\n");
       return JSON.stringify({ summary: "ok", changed_files: ["hello.txt"] });
     });
@@ -425,7 +395,7 @@ name = "implement"
 uses = "agent.coder"
 phase = "implement"
 ${ALL_FALSE}`;
-    const factory: SessionFactory = async (req) => fakeSession(() => {
+    const factory: SessionFactory = async (req) => fakeSession(req, () => {
       writeFileSync(join(req.cwd, "hello.txt"), "hello\n");
       return JSON.stringify({ summary: "ok", changed_files: ["hello.txt"] });
     });
@@ -465,7 +435,7 @@ tests_passed = true
 approved = false
 committed = false
 `);
-    const factory: SessionFactory = async () => fakeSession(() => "{}");
+    const factory: SessionFactory = async (req) => fakeSession(req, () => "{}");
     const result = await runTaskEntry("Anything", repo, { ...DEFAULT_RUN_CONFIG }, {
       configPath: cfgPath, sessionFactory: factory,
     });

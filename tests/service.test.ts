@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { startService, type ServiceOptions } from "../src/service.js";
 import type { SessionFactory } from "../src/agent-session.js";
+import { scriptedFactory, json } from "./helpers/scripted-pi.js";
 
 function makeRepo(name: string): string {
   const dir = mkdtempSync(join(tmpdir(), `piagentic-svc-${name}-`));
@@ -44,21 +45,15 @@ committed = true
 
 const state: { block: Promise<void> | null } = { block: null };
 let writeCounter = 0;
-const factory: SessionFactory = async (req) => {
-  let text = "";
+const { factory } = scriptedFactory(async ({ prompt }) => {
+  if (state.block) await state.block;
+  const bad = /^Task: .*bad/m.test(prompt);
   return {
-    async prompt(t: string) {
-      if (state.block) await state.block;
-      const bad = /^Task: .*bad/m.test(t);
-      writeFileSync(join(req.cwd, "result.txt"), bad ? "bad" : `good-${++writeCounter}`);
-      text = JSON.stringify({ summary: "ok", changed_files: ["result.txt"] });
-    },
-    lastText: () => text,
-    usage: () => ({ input: 1, output: 1 }),
-    dispose() {},
-    abort() {},
+    writes: { "result.txt": bad ? "bad" : `good-${++writeCounter}` },
+    usage: { input: 1, output: 1 },
+    text: json({ summary: "ok", changed_files: ["result.txt"] }),
   };
-};
+});
 
 async function waitFor<T>(fn: () => Promise<T | undefined> | T | undefined, timeoutMs = 20000): Promise<T> {
   const t0 = Date.now();

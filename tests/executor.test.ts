@@ -7,6 +7,7 @@ import { Executor } from "../src/executor.js";
 import { RunStore } from "../src/store.js";
 import { DEFAULT_RUN_CONFIG, emptyResult } from "../src/models.js";
 import type { SessionFactory } from "../src/agent-session.js";
+import { scriptedFactory, json } from "./helpers/scripted-pi.js";
 
 function makeRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), "piagentic-exec-"));
@@ -39,25 +40,19 @@ const taskOf = (prompt: string): string => prompt.match(/^Task: (.+)$/m)?.[1]?.t
 
 /** Coder fake: records start order, optionally blocks on a gate promise, writes <slug>.txt. */
 function coderFactory(opts: { entered?: string[]; order?: string[]; block?: Promise<void>; contentFor?: (task: string) => string } = {}): SessionFactory {
-  return async (req) => {
-    let text = "";
+  const { factory } = scriptedFactory(({ prompt }) => {
+    const task = taskOf(prompt);
+    opts.entered?.push(task);
+    const file = `${task.replace(/\W+/g, "-")}.txt`;
+    const content = opts.contentFor ? opts.contentFor(task) : "done\n";
     return {
-      async prompt(t: string) {
-        const task = taskOf(t);
-        opts.entered?.push(task);
-        if (opts.block) await opts.block;
-        opts.order?.push(task);
-        const content = opts.contentFor ? opts.contentFor(task) : "done\n";
-        const file = `${task.replace(/\W+/g, "-")}.txt`;
-        writeFileSync(join(req.cwd, file), content);
-        text = JSON.stringify({ summary: "ok", changed_files: [file] });
-      },
-      lastText: () => text,
-      usage: () => ({ input: 1, output: 1 }),
-      dispose() {},
-      abort() {},
+      awaitUntil: opts.block?.then(() => { opts.order?.push(task); }),
+      writes: { [file]: content },
+      usage: { input: 1, output: 1 },
+      text: json({ summary: "ok", changed_files: [file] }),
     };
-  };
+  });
+  return factory;
 }
 
 const SIMPLE_PIPELINE = `
@@ -132,19 +127,11 @@ committed = false
 [project]
 pause_queue_on_failure = true
 `);
-    const factory: SessionFactory = async (req) => {
-      let text = "";
-      return {
-        async prompt(t: string) {
-          writeFileSync(join(req.cwd, "result.txt"), taskOf(t).includes("bad") ? "bad" : "good");
-          text = JSON.stringify({ summary: "ok", changed_files: ["result.txt"] });
-        },
-        lastText: () => text,
-        usage: () => ({ input: 1, output: 1 }),
-        dispose() {},
-        abort() {},
-      };
-    };
+    const { factory } = scriptedFactory(({ prompt }) => ({
+      writes: { "result.txt": taskOf(prompt).includes("bad") ? "bad" : "good" },
+      usage: { input: 1, output: 1 },
+      text: json({ summary: "ok", changed_files: ["result.txt"] }),
+    }));
     const store = new RunStore(`${repo}-runs.db`);
     const exec = new Executor(store, factory, 4, cfgPath);
     const r1 = exec.submit({ task: "bad task", workspaceDir: repo, config: { ...DEFAULT_RUN_CONFIG }, configPath: cfgPath });
@@ -184,19 +171,11 @@ committed = false
 pause_queue_on_failure = true
 `);
     const contentFor = (task: string) => (task.includes("bad") ? "bad" : "good");
-    const factory: SessionFactory = async (req) => {
-      let text = "";
-      return {
-        async prompt(t: string) {
-          writeFileSync(join(req.cwd, "result.txt"), contentFor(taskOf(t)));
-          text = JSON.stringify({ summary: "ok", changed_files: ["result.txt"] });
-        },
-        lastText: () => text,
-        usage: () => ({ input: 1, output: 1 }),
-        dispose() {},
-        abort() {},
-      };
-    };
+    const { factory } = scriptedFactory(({ prompt }) => ({
+      writes: { "result.txt": contentFor(taskOf(prompt)) },
+      usage: { input: 1, output: 1 },
+      text: json({ summary: "ok", changed_files: ["result.txt"] }),
+    }));
     const dbPath = `${repo}-runs.db`;
     const store1 = new RunStore(dbPath);
     const exec1 = new Executor(store1, factory, 4, cfgPath);
@@ -239,20 +218,14 @@ approved = false
 committed = false
 `);
     let calls = 0;
-    const factory: SessionFactory = async (req) => {
-      let text = "";
+    const { factory } = scriptedFactory(() => {
+      calls++;
       return {
-        async prompt() {
-          calls++;
-          writeFileSync(join(req.cwd, "result.txt"), calls === 1 ? "bad" : "good");
-          text = JSON.stringify({ summary: "ok", changed_files: ["result.txt"] });
-        },
-        lastText: () => text,
-        usage: () => ({ input: 1, output: 1 }),
-        dispose() {},
-        abort() {},
+        writes: { "result.txt": calls === 1 ? "bad" : "good" },
+        usage: { input: 1, output: 1 },
+        text: json({ summary: "ok", changed_files: ["result.txt"] }),
       };
-    };
+    });
     const store = new RunStore(`${repo}-runs.db`);
     const exec = new Executor(store, factory, 4, cfgPath);
     const r1 = exec.submit({ task: "task", workspaceDir: repo, config: { ...DEFAULT_RUN_CONFIG }, configPath: cfgPath });

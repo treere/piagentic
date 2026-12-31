@@ -10,6 +10,7 @@ import { Executor } from "../src/executor.js";
 import { RunStore } from "../src/store.js";
 import { startService } from "../src/service.js";
 import type { SessionFactory } from "../src/agent-session.js";
+import { scriptedFactory, json } from "./helpers/scripted-pi.js";
 
 function makeRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), "piagentic-suspend-"));
@@ -36,21 +37,12 @@ async function waitFor<T>(fn: () => T | undefined | null | false | Promise<T | u
 
 /** Fake Pi factory: coder writes code.txt (or other.txt for "other" tasks), JSON summary. */
 function coderFactory(prompts?: string[]): SessionFactory {
-  return async (req) => {
-    let text = "";
-    return {
-      async prompt(t: string) {
-        prompts?.push(t);
-        const file = t.includes("Task: other") ? "other.txt" : "code.txt";
-        writeFileSync(join(req.cwd, file), "done\n");
-        text = JSON.stringify({ summary: "ok", changed_files: [file] });
-      },
-      lastText: () => text,
-      usage: () => ({ input: 1, output: 1 }),
-      dispose() {},
-      abort() {},
-    };
-  };
+  const { factory } = scriptedFactory(({ prompt }) => {
+    prompts?.push(prompt);
+    const file = prompt.includes("Task: other") ? "other.txt" : "code.txt";
+    return { usage: { input: 1, output: 1 }, writes: { [file]: "done\n" }, text: json({ summary: "ok", changed_files: [file] }) };
+  });
+  return factory;
 }
 
 const GATED_PIPELINE = `
@@ -149,24 +141,13 @@ committed = false
     git(repo, "add", "-A"); git(repo, "commit", "-m", "pipeline");
 
     const prompts: string[] = [];
-    let coderCalls = 0;
-    const factory: SessionFactory = async (req) => {
-      let text = "";
-      return {
-        async prompt(t: string) {
-          prompts.push(t);
-          coderCalls++;
-          if (coderCalls === 1) writeFileSync(join(req.cwd, "proposal.txt"), "v1\n");
-          else if (coderCalls === 2) writeFileSync(join(req.cwd, "proposal.txt"), "v2\n");
-          else writeFileSync(join(req.cwd, "code.txt"), "code\n");
-          text = JSON.stringify({ summary: "ok", changed_files: [] });
-        },
-        lastText: () => text,
-        usage: () => ({ input: 0, output: 0 }),
-        dispose() {},
-        abort() {},
-      };
-    };
+    const { factory } = scriptedFactory(({ prompt, sessionCall }) => {
+      prompts.push(prompt);
+      const writes: Record<string, string> = sessionCall === 1 ? { "proposal.txt": "v1\n" }
+        : sessionCall === 2 ? { "proposal.txt": "v2\n" }
+        : { "code.txt": "code\n" };
+      return { writes, text: json({ summary: "ok", changed_files: [] }) };
+    });
     let gateCalls = 0;
     const gates: GateRequest[] = [];
     const result = await runTaskEntry("Add the thing", repo, { ...DEFAULT_RUN_CONFIG, maxIterations: 3 }, {

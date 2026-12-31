@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { runTaskEntry } from "../src/api.js";
 import { parsePipeline } from "../src/config.js";
-import { toMcpConfig, type SessionFactory, type SessionRequest } from "../src/agent-session.js";
+import { toMcpConfig } from "../src/agent-session.js";
+import { scriptedFactory, json } from "./helpers/scripted-pi.js";
 import { DEFAULT_RUN_CONFIG } from "../src/models.js";
 
 function makeRepo(): string {
@@ -72,44 +73,34 @@ tests_passed = false
 approved = false
 committed = false
 `;
-  const capturingFactory = (captured: SessionRequest[]): SessionFactory => async (req) => {
-    captured.push(req);
-    let text = "";
-    return {
-      async prompt() {
-        writeFileSync(join(req.cwd, "hello.txt"), "hello\n");
-        text = JSON.stringify({ summary: "ok", changed_files: ["hello.txt"] });
-      },
-      lastText: () => text,
-      usage: () => ({ input: 0, output: 0 }),
-      dispose() {},
-      abort() {},
-    };
-  };
+  const helloScripted = () => scriptedFactory(() => ({
+    writes: { "hello.txt": "hello\n" },
+    text: json({ summary: "ok", changed_files: ["hello.txt"] }),
+  }));
 
   it("passes resolved MCP servers to the session factory for agents that declare them", async () => {
     const repo = makeRepo();
     const cfgPath = join(repo, "pipeline.toml");
     writeFileSync(cfgPath, PIPELINE('"echo"'));
-    const captured: SessionRequest[] = [];
+    const scripted = helloScripted();
     const result = await runTaskEntry("Add hello", repo, { ...DEFAULT_RUN_CONFIG }, {
-      configPath: cfgPath, sessionFactory: capturingFactory(captured),
+      configPath: cfgPath, sessionFactory: scripted.factory,
     });
     expect(result.outcome).toBe("DONE");
-    expect(captured).toHaveLength(1);
-    expect(captured[0].mcpServers).toEqual([{ name: "echo", config: { command: "node", args: ["echo-server.mjs"] } }]);
+    expect(scripted.started).toHaveLength(1);
+    expect(scripted.started[0].req.mcpServers).toEqual([{ name: "echo", config: { command: "node", args: ["echo-server.mjs"] } }]);
   }, 60000);
 
   it("unknown MCP server name fails the step loudly", async () => {
     const repo = makeRepo();
     const cfgPath = join(repo, "pipeline.toml");
     writeFileSync(cfgPath, PIPELINE('"nope"'));
-    const captured: SessionRequest[] = [];
+    const scripted = helloScripted();
     const result = await runTaskEntry("Add hello", repo, { ...DEFAULT_RUN_CONFIG }, {
-      configPath: cfgPath, sessionFactory: capturingFactory(captured),
+      configPath: cfgPath, sessionFactory: scripted.factory,
     });
     expect(result.outcome).toBe("FAILED");
     expect(result.error).toContain("unknown MCP server 'nope'");
-    expect(captured).toHaveLength(0); // session never created
+    expect(scripted.started).toHaveLength(0); // session never created
   }, 60000);
 });
