@@ -288,3 +288,189 @@ committed = false
     expect(readFileSync(outsideLog, "utf8")).toBe("x");
   }, 60000);
 });
+
+describe("orchestrator paths", () => {
+  const commitPipeline = (repo: string, pipeline: string): string => {
+    const cfgPath = join(repo, "pipeline.toml");
+    writeFileSync(cfgPath, pipeline);
+    spawnSync("git", ["add", "-A"], { cwd: repo });
+    spawnSync("git", ["commit", "-m", "pipeline"], { cwd: repo });
+    return cfgPath;
+  };
+  const ALL_FALSE = `
+[done_when]
+plan = false
+tests_passed = false
+approved = false
+committed = false
+`;
+
+  it("when=false step is skipped without consuming the step", async () => {
+    const repo = makeRepo();
+    const cfgPath = commitPipeline(repo, `
+[[steps]]
+name = "mark"
+uses = "command"
+phase = "implement"
+argv = ["node", "--input-type=module", "-e", "import {writeFileSync} from 'node:fs'; writeFileSync('marker.txt','x')"]
+when = 'kind == "docs"'
+${ALL_FALSE}`);
+    const factory: SessionFactory = async () => fakeSession(() => "{}");
+    const events: string[] = [];
+    const result = await runTaskEntry("Fix the crash", repo, { ...DEFAULT_RUN_CONFIG, taskKind: "feature" }, {
+      configPath: cfgPath, sessionFactory: factory,
+      onEvent: (e) => { if (e.kind === "step_skipped") events.push(e.step ?? ""); },
+    });
+    expect(result.outcome).toBe("DONE");
+    expect(events).toContain("mark");
+    expect(existsSync(join(repo, "marker.txt"))).toBe(false);
+  }, 60000);
+
+  it("stall gate: identical failures escalate, approval resets the streak and retry succeeds", async () => {
+    const repo = makeRepo();
+    const cfgPath = commitPipeline(repo, `
+[[steps]]
+name = "implement"
+uses = "agent.coder"
+phase = "implement"
+on_fail = "retry_step"
+retry_from = "implement"
+${ALL_FALSE}`);
+    const factory: SessionFactory = async (req) => fakeSession((_t, call) => {
+      if (call <= 3) return "not json"; // identical failure: no changes, unparseable
+      writeFileSync(join(req.cwd, "hello.txt"), "hello\n");
+      return JSON.stringify({ summary: "ok", changed_files: ["hello.txt"] });
+    });
+    const gateKinds: string[] = [];
+    const result = await runTaskEntry("Add hello file", repo, { ...DEFAULT_RUN_CONFIG, maxIterations: 5, stallGateAfter: 2 }, {
+      configPath: cfgPath, sessionFactory: factory,
+      humanGate: async (req) => { gateKinds.push(req.kind); return { decision: "approve", text: "keep trying" }; },
+    });
+    expect(result.outcome).toBe("DONE");
+    expect(gateKinds).toEqual(["stall"]);
+    expect(result.warnings.some((w) => w.includes("stall gate"))).toBe(true);
+  }, 60000);
+
+  it("token budget: crossing max_tokens between steps fails the run", async () => {
+    const repo = makeRepo();
+    const cfgPath = commitPipeline(repo, `
+[[steps]]
+name = "implement"
+uses = "agent.coder"
+phase = "implement"
+${ALL_FALSE}`);
+    const factory: SessionFactory = async (req) => {
+      let text = "";
+      return {
+        async prompt() {
+          writeFileSync(join(req.cwd, "hello.txt"), "hello\n");
+          text = JSON.stringify({ summary: "ok", changed_files: ["hello.txt"] });
+        },
+        lastText: () => text,
+        usage: () => ({ input: 100, output: 50 }),
+        dispose() {},
+        abort() {},
+      };
+    };
+    const result = await runTaskEntry("Add hello file", repo, { ...DEFAULT_RUN_CONFIG, maxTokens: 10 }, {
+      configPath: cfgPath, sessionFactory: factory,
+    });
+    expect(result.outcome).toBe("FAILED");
+    expect(result.error).toContain("token budget exceeded");
+  }, 60000);
+
+  it("worktree mode: commits on the task branch in an isolated worktree, workspace restored", async () => {
+    const repo = makeRepo();
+    const cfgPath = commitPipeline(repo, `
+[[steps]]
+name = "implement"
+uses = "agent.coder"
+phase = "implement"
+
+[[steps]]
+name = "integrate"
+uses = "agent.integrator"
+phase = "integrate"
+
+[done_when]
+plan = false
+tests_passed = false
+approved = false
+committed = true
+`);
+    const factory: SessionFactory = async (req) => fakeSession(() => {
+      writeFileSync(join(req.cwd, "hello.txt"), "hello\n");
+      return JSON.stringify({ summary: "ok", changed_files: ["hello.txt"] });
+    });
+    const result = await runTaskEntry("Add hello file", repo, { ...DEFAULT_RUN_CONFIG, worktree: true }, {
+      configPath: cfgPath, sessionFactory: factory,
+    });
+    expect(result.outcome).toBe("DONE");
+    expect(result.integration.branch).toMatch(/^agent\//);
+    expect(spawnSync("git", ["show", `${result.integration.branch}:hello.txt`], { cwd: repo, encoding: "utf8" }).stdout).toContain("hello");
+    expect(spawnSync("git", ["branch", "--show-current"], { cwd: repo, encoding: "utf8" }).stdout.trim()).toBe("main");
+    expect(existsSync(join(repo, "hello.txt"))).toBe(false); // worktree removed, main untouched
+    const worktrees = spawnSync("git", ["worktree", "list"], { cwd: repo, encoding: "utf8" }).stdout.trim().split("\n");
+    expect(worktrees).toHaveLength(1);
+  }, 60000);
+
+  it("approval step: reject fails naming the step, approve proceeds", async () => {
+    const pipeline = `
+[[steps]]
+name = "consent"
+uses = "approval"
+
+[[steps]]
+name = "implement"
+uses = "agent.coder"
+phase = "implement"
+${ALL_FALSE}`;
+    const factory: SessionFactory = async (req) => fakeSession(() => {
+      writeFileSync(join(req.cwd, "hello.txt"), "hello\n");
+      return JSON.stringify({ summary: "ok", changed_files: ["hello.txt"] });
+    });
+    const repo1 = makeRepo();
+    const cfg1 = commitPipeline(repo1, pipeline);
+    const rejected = await runTaskEntry("Add hello file", repo1, { ...DEFAULT_RUN_CONFIG }, {
+      configPath: cfg1, sessionFactory: factory,
+      humanGate: async () => ({ decision: "reject" }),
+    });
+    expect(rejected.outcome).toBe("FAILED");
+    expect(rejected.error).toContain("gate rejected at step 'consent'");
+    expect(existsSync(join(repo1, "hello.txt"))).toBe(false);
+
+    const repo2 = makeRepo();
+    const cfg2 = commitPipeline(repo2, pipeline);
+    const approved = await runTaskEntry("Add hello file", repo2, { ...DEFAULT_RUN_CONFIG }, {
+      configPath: cfg2, sessionFactory: factory,
+      humanGate: async () => ({ decision: "approve", text: "go" }),
+    });
+    expect(approved.outcome).toBe("DONE");
+    expect(existsSync(join(repo2, "hello.txt"))).toBe(true);
+  }, 60000);
+
+  it("command step with verify=true counts as tests_passed for done_when", async () => {
+    const repo = makeRepo();
+    const cfgPath = commitPipeline(repo, `
+[[steps]]
+name = "check"
+uses = "command"
+phase = "test"
+argv = ["node", "-e", "process.exit(0)"]
+verify = true
+
+[done_when]
+plan = false
+tests_passed = true
+approved = false
+committed = false
+`);
+    const factory: SessionFactory = async () => fakeSession(() => "{}");
+    const result = await runTaskEntry("Anything", repo, { ...DEFAULT_RUN_CONFIG }, {
+      configPath: cfgPath, sessionFactory: factory,
+    });
+    expect(result.outcome).toBe("DONE");
+    expect(result.testReport?.passed).toBe(true);
+    expect(result.testReport?.command).toContain("process.exit(0)");
+  }, 60000);
+});

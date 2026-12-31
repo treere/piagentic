@@ -128,4 +128,76 @@ when = '${when}'
     expect(evalWhen('kind != "chore"', "chore", "unknown")).toBe(false);
     expect(evalWhen('kind == "chore"', "chore", "unknown")).toBe(true);
   });
+
+  it("parses and validates gate step fields", () => {
+    const cfg = parsePipeline(`
+[[steps]]
+name = "author"
+uses = "agent.coder"
+
+[[steps]]
+name = "implement"
+uses = "agent.coder"
+gate = true
+gate_prompt = "Approve?"
+gate_timeout = 3600
+gate_on_timeout = "approve"
+gate_revise_from = "author"
+`, "test");
+    const impl = cfg.steps[1];
+    expect(impl.gate).toBe(true);
+    expect(impl.gatePrompt).toBe("Approve?");
+    expect(impl.gateTimeout).toBe(3600);
+    expect(impl.gateOnTimeout).toBe("approve");
+    expect(impl.gateReviseFrom).toBe("author");
+    expect(cfg.steps[0].gate).toBe(false);
+    expect(cfg.steps[0].gateTimeout).toBe(0);
+
+    const withGate = (extra: string) => () => parsePipeline(`
+[[steps]]
+name = "implement"
+uses = "agent.coder"
+${extra}
+`, "test");
+    expect(withGate("gate_timeout = -5")).toThrow(/gate_timeout/);
+    expect(withGate('gate_on_timeout = "explode"')).toThrow(/gate_on_timeout/);
+    expect(withGate('gate = true\ngate_revise_from = "nosuchstep"')).toThrow(/gate_revise_from.*nosuchstep/);
+  });
+
+  it("inlines system_prompt_file and skills, and fails on a missing skill", () => {
+    const dir = mkdtempSync(join(tmpdir(), "piagentic-cfg7-"));
+    mkdirSync(join(dir, "agents"), { recursive: true });
+    mkdirSync(join(dir, "skills", "mine"), { recursive: true });
+    writeFileSync(join(dir, "agents", "coder.md"), "CUSTOM PROMPT");
+    writeFileSync(join(dir, "skills", "mine", "SKILL.md"), "# Mine skill");
+    const cfg = parsePipeline(`
+[[agents]]
+name = "coder"
+role = "coder"
+system_prompt_file = "agents/coder.md"
+skills = ["mine"]
+[[steps]]
+name = "x"
+uses = "agent.coder"
+`, "test", dir);
+    expect(cfg.agents[0].systemPrompt).toContain("CUSTOM PROMPT");
+    expect(cfg.agents[0].systemPrompt).toContain("Mine skill");
+    expect(() => parsePipeline(`
+[[agents]]
+name = "coder"
+role = "coder"
+skills = ["missing-skill"]
+[[steps]]
+name = "x"
+uses = "agent.coder"
+`, "test", dir)).toThrow(/missing-skill/);
+  });
+
+  it("evalWhen handles risk ordering and combined conditions", () => {
+    expect(evalWhen("risk < high", "feature", "low")).toBe(true);
+    expect(evalWhen("risk < high", "feature", "high")).toBe(false);
+    expect(evalWhen('kind == "bugfix" && risk == "unknown"', "bugfix", "unknown")).toBe(true);
+    expect(evalWhen('kind == "bugfix" && risk == "unknown"', "bugfix", "low")).toBe(false);
+    expect(evalWhen("", "feature", "low")).toBe(true);
+  });
 });
