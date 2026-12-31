@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } 
 import { tmpdir } from "node:os";
 import { join, resolve, relative } from "node:path";
 import type {
-  Plan, ReviewVerdict, RunConfig, RunResult,
+  CheckpointInfo, GateState, Plan, ResumeState, ReviewVerdict, RunConfig, RunResult,
 } from "./models.js";
 import { emptyResult, RISK_ORDER } from "./models.js";
 import {
@@ -23,15 +23,51 @@ export interface RunEvent {
   step?: string; phase?: string; message?: string; data?: Record<string, unknown>;
 }
 
+export interface GateContextSnapshot {
+  planSummary?: string;
+  testPassed?: boolean;
+  review?: string;
+  lastFailure?: string;
+  changedFiles: string[];
+  diffStat: string;
+}
+
+export interface GateRequest {
+  runId: string;
+  step: string;
+  stepIndex: number;
+  kind: "approval" | "stall";
+  prompt: string;
+  timeoutSec: number;
+  timeoutPolicy: "abort" | "approve";
+  reviseFrom: string | null;
+  context: GateContextSnapshot;
+}
+
+export interface GateAnswer {
+  decision: "approve" | "revise" | "reject";
+  text?: string;
+}
+
+/** Returned by a HumanGateFn to suspend the run instead of answering now. */
+export const SUSPEND_GATE = { suspended: true } as const;
+export type SuspendSignal = typeof SUSPEND_GATE;
+export type HumanGateFn = (req: GateRequest) => Promise<GateAnswer | SuspendSignal>;
+
 export interface RunOptions {
   pipeline?: PipelineConfig;
   configPath?: string | null;
   sessionFactory: SessionFactory;
   signal?: AbortSignal;
   onEvent?: (e: RunEvent) => void;
+  /** Non-blocking gate transport (service/executor). May return SUSPEND_GATE. */
+  humanGate?: HumanGateFn;
+  /** @deprecated legacy boolean approver; mapped onto humanGate. */
   approve?: (runId: string, stepName: string) => Promise<boolean>;
   memoryDigest?: string;
   env?: Record<string, string>;
+  /** Resume a previously suspended run from its persisted state. */
+  resume?: ResumeState;
 }
 
 interface Attempt { step: string; ok: boolean; error: string; outputTail: string }
@@ -177,9 +213,20 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
   const result = emptyResult(task, ws);
   const pipeline: PipelineConfig = opts.pipeline ?? resolvePipeline(ws, opts.configPath, config.pipelineName);
   result.pipelineSource = pipeline.source;
-  const attempts: Attempt[] = [];
-  let contextPack = "";
-  let lastFailureLine = "";
+  const resume = opts.resume ?? null;
+  if (resume) {
+    result.iterations = resume.iterations;
+    result.phaseHistory = [...resume.phaseHistory];
+    result.plan = resume.plan;
+    result.testReport = resume.testReport;
+    result.review = resume.review;
+    result.tokensUsed = resume.tokensUsed;
+  }
+  const tokenBase = resume?.tokensUsed ?? 0;
+  const attempts: Attempt[] = resume ? resume.attempts.map((a) => ({ ...a })) : [];
+  let contextPack = resume?.contextPack ?? "";
+  let lastFailureLine = resume?.lastFailureLine ?? "";
+  let humanFeedback = resume?.humanFeedback ?? "";
   let execWs = ws;
   let worktreePath: string | null = null;
   const allSessions: SessionLike[] = [];
@@ -213,7 +260,30 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
     }
 
     // --- prepare execution geometry ---
-    if (git.isRepo(ws)) {
+    if (resume?.checkpoint && git.isRepo(ws)) {
+      // Resuming a suspended run: restore the checkpoint geometry.
+      const cp = resume.checkpoint;
+      taskBranch = cp.branch;
+      originalBranch = cp.originalBranch;
+      if (cp.worktree) {
+        worktreePath = mkdtempSync(join(tmpdir(), `piagentic-${result.runId}-`));
+        rmSync(worktreePath, { recursive: true, force: true });
+        const added = git.git(ws, ["worktree", "add", worktreePath, cp.branch]);
+        if (added.status !== 0) throw new Error(`failed to restore worktree for branch '${cp.branch}': ${added.stderr.trim()}`);
+        execWs = worktreePath;
+      } else if (!pipeline.project.commitToBase) {
+        if (git.branchExists(ws, cp.branch)) {
+          if (git.currentBranch(ws) !== cp.branch) git.checkoutBranch(ws, cp.branch);
+        } else {
+          git.createBranch(ws, cp.branch, cp.commit);
+          git.checkoutBranch(ws, cp.branch);
+        }
+      } else {
+        taskBranch = git.currentBranch(ws);
+      }
+      result.integration.branch = taskBranch;
+      result.integration.baseCommit = cp.baseCommit;
+    } else if (git.isRepo(ws)) {
       if (useWorktree) {
         taskBranch = git.taskBranchName(result.runId, task);
         worktreePath = mkdtempSync(join(tmpdir(), `piagentic-${result.runId}-`));
@@ -345,6 +415,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
       if (result.plan) parts.push(`Plan: ${result.plan.summary}\nSteps: ${result.plan.steps.join("; ")}`);
       if (contextPack) parts.push(`Context pack:\n${contextPack}`);
       if (opts.memoryDigest) parts.push(`Memory from previous runs:\n${opts.memoryDigest}`);
+      if (humanFeedback) parts.push(`Human feedback (resumed from a suspended gate): ${humanFeedback}`);
       if (lastFailureLine) parts.push(`Latest failure: ${lastFailureLine}`);
       if (result.review && !result.review.approved) {
         parts.push(`Reviewer verdict: ${result.review.comments}\nRequested changes: ${result.review.requestedChanges.join("; ")}`);
@@ -354,6 +425,95 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
       if (recent.length) parts.push(`Recent step outputs:\n${recent.map((a) => `[${a.step}] ${a.outputTail}`).join("\n")}`);
       if (attempts.length > 1) parts.push(`Earlier failures (newest first):\n${attempts.slice(0, -1).reverse().map((a) => `[${a.step}] ${a.error}`).join("\n")}`);
       return parts.join("\n\n");
+    };
+
+    // --- human gates: ask, suspend, resume ---
+    const gateFn: HumanGateFn | undefined = opts.humanGate
+      ?? (opts.approve ? async (req: GateRequest) => ({ decision: (await opts.approve!(req.runId, req.step)) ? "approve" as const : "reject" as const }) : undefined);
+
+    const gateContext = (): GateContextSnapshot => ({
+      planSummary: result.plan?.summary,
+      testPassed: result.testReport?.passed,
+      review: result.review ? `${result.review.approved ? "approved" : "rejected"}: ${result.review.comments}` : undefined,
+      lastFailure: lastFailureLine || undefined,
+      changedFiles: git.isRepo(execWs) ? git.status(execWs).split("\n").filter(Boolean).map((l) => l.slice(3).trim()) : [],
+      diffStat: git.isRepo(execWs) ? cap(git.diffStat(execWs), 2000) : "",
+    });
+
+    type GateOutcome =
+      | { type: "answer"; answer: GateAnswer }
+      | { type: "suspend"; snapshot: GateContextSnapshot }
+      | { type: "error"; error: string };
+
+    const askGate = async (step: StepDef, stepIndex: number, kind: "approval" | "stall", phase: string): Promise<GateOutcome> => {
+      if (config.skipApprovals) {
+        emit(opts, result, "approval_auto", "auto-approved", step.name, phase, { decision: "approve" });
+        return { type: "answer", answer: { decision: "approve" } };
+      }
+      if (!gateFn) return { type: "error", error: `approval required at step '${step.name}' but no approver configured` };
+      const snapshot = gateContext();
+      const req: GateRequest = {
+        runId: result.runId, step: step.name, stepIndex, kind,
+        prompt: step.gatePrompt, timeoutSec: step.gateTimeout, timeoutPolicy: step.gateOnTimeout,
+        reviseFrom: step.gateReviseFrom || null, context: snapshot,
+      };
+      const res = await gateFn(req);
+      if (res === SUSPEND_GATE || (res as SuspendSignal)?.suspended) return { type: "suspend", snapshot };
+      const answer = res as GateAnswer;
+      if (answer.text) humanFeedback = answer.text;
+      if (answer.decision === "approve" || answer.decision === "reject") {
+        emit(opts, result, answer.decision === "reject" ? "approval_rejected" : "approval_granted",
+          answer.text ?? "", step.name, phase,
+          { decision: answer.decision, text: answer.text ? redactSecrets(answer.text) : undefined });
+      }
+      return { type: "answer", answer };
+    };
+
+    const suspendRun = async (
+      step: StepDef, stepIndex: number, kind: "approval" | "stall", phase: string,
+      snapshot: GateContextSnapshot, stallStreakVal: number,
+    ): Promise<RunResult> => {
+      let checkpoint: CheckpointInfo | null = null;
+      if (git.isRepo(execWs)) {
+        if (!git.isClean(execWs)) {
+          git.commitAll(execWs, `wip(${result.runId}): checkpoint before gate ${step.name}`);
+        }
+        checkpoint = {
+          branch: taskBranch || git.currentBranch(execWs),
+          commit: git.headCommit(execWs),
+          baseCommit: result.integration.baseCommit,
+          originalBranch,
+          worktree: !!worktreePath,
+        };
+        result.integration.branch = checkpoint.branch;
+        if (!checkpoint.worktree && !pipeline.project.commitToBase && originalBranch && git.currentBranch(ws) !== originalBranch) {
+          git.checkoutBranch(ws, originalBranch);
+        }
+      }
+      const gate: GateState = {
+        step: step.name, stepIndex, kind, prompt: step.gatePrompt,
+        askedAt: new Date().toISOString(),
+        deadlineAt: step.gateTimeout > 0 ? new Date(Date.now() + step.gateTimeout * 1000).toISOString() : null,
+        timeoutPolicy: step.gateOnTimeout, reviseFrom: step.gateReviseFrom || null, snapshot,
+      };
+      const resumeState: ResumeState = {
+        stepIndex, iterations: result.iterations, phaseHistory: [...result.phaseHistory],
+        plan: result.plan, testReport: result.testReport, review: result.review,
+        tokensUsed: result.tokensUsed, contextPack: cap(contextPack, 12000),
+        attempts: attempts.slice(-10).map((a) => ({ ...a })),
+        lastFailureLine, stallStreak: stallStreakVal, humanFeedback, checkpoint,
+      };
+      result.suspension = { gate, resume: resumeState };
+      result.outcome = "SUSPENDED";
+      result.phase = "suspended";
+      result.error = "";
+      result.finishedAt = "";
+      emit(opts, result, "gate_requested", step.gatePrompt, step.name, phase, {
+        gate_kind: kind, revise_from: step.gateReviseFrom || undefined,
+        checkpoint: checkpoint ? { branch: checkpoint.branch, commit: checkpoint.commit } : undefined,
+      });
+      emit(opts, result, "run_suspended", `suspended at gate '${step.name}'`, step.name, phase);
+      return result;
     };
 
     const ask = async (session: SessionLike, text: string, evacuate?: () => void): Promise<void> => {
@@ -385,7 +545,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
       let text = "";
       if (agent.role === "planner") {
         const kind = config.taskKind === "auto" ? classifyTask(task) : config.taskKind;
-        const prompt = `Plan this task in the workspace. Task: ${task}\nSuggested kind: ${kind}\n${opts.memoryDigest ? `Memory from previous runs:\n${opts.memoryDigest}\n` : ""}Inspect the repo with your read tools if needed. JSON schema: {"summary": string, "kind": "${kind}", "steps": string[], "files_to_touch": string[], "verify_plan": string[]}${jsonInstruction}`;
+        const prompt = `Plan this task in the workspace. Task: ${task}\nSuggested kind: ${kind}\n${opts.memoryDigest ? `Memory from previous runs:\n${opts.memoryDigest}\n` : ""}${humanFeedback ? `Human feedback (from a suspended gate): ${humanFeedback}\n` : ""}Inspect the repo with your read tools if needed. JSON schema: {"summary": string, "kind": "${kind}", "steps": string[], "files_to_touch": string[], "verify_plan": string[]}${jsonInstruction}`;
         await askEvacuating(prompt);
         text = session.lastText();
         const obj = parseJsonObject(text);
@@ -488,10 +648,8 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         return { ok: r.exit === 0, error: r.exit === 0 ? "" : `command exited ${r.exit}`, outputTail: tail(output, 2000) };
       }
       if (step.uses === "approval") {
-        if (config.skipApprovals) { emit(opts, result, "approval_auto", "auto-approved", step.name); return { ok: true, error: "", outputTail: "" }; }
-        if (!opts.approve) return { ok: false, error: "approval required but no approver configured", outputTail: "" };
-        const ok = await opts.approve(result.runId, step.name);
-        return { ok, error: ok ? "" : "approval denied", outputTail: "" };
+        // Gate-only step: the answer was already obtained by the loop gate check.
+        return { ok: true, error: "", outputTail: "" };
       }
       if (step.uses.startsWith("agent.")) {
         const agent = getAgent(step.uses.slice("agent.".length));
@@ -516,11 +674,13 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
 
     // --- main loop with bounded retries ---
     const steps = pipeline.steps;
-    let idx = 0;
-    let stallStreak = 0;
+    let idx = resume?.stepIndex ?? 0;
+    let resumeGateIndex = resume?.stepIndex ?? -1;
+    let stallStreak = resume?.stallStreak ?? 0;
     let lastErr = "";
     let aborted = false;
     emit(opts, result, "run_started", task);
+    if (resume) emit(opts, result, "run_resumed", `resumed at step '${steps[idx]?.name ?? ""}'`, steps[idx]?.name ?? "", steps[idx]?.phase ?? "");
     while (idx < steps.length) {
       if (opts.signal?.aborted) { aborted = true; break; }
       const step = steps[idx];
@@ -537,6 +697,29 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
       const stepStartedAt = Date.now();
       emit(opts, result, "step_started", "", step.name, phase,
         step.argv.length ? { argv: step.argv, step_kind: step.uses } : { step_kind: step.uses });
+      // On resume from a suspended gate, the gate at the resume index was
+      // already answered (its answer brought us here): skip asking once.
+      const skipGateOnce = resumeGateIndex === idx;
+      if (skipGateOnce) resumeGateIndex = -1;
+      if ((step.gate || step.uses === "approval") && !skipGateOnce) {
+        const g = await askGate(step, idx, "approval", phase);
+        if (g.type === "suspend") return await suspendRun(step, idx, "approval", phase, g.snapshot, stallStreak);
+        if (g.type === "error") { await fail(g.error); return result; }
+        if (g.answer.decision === "reject") { await fail(`gate rejected at step '${step.name}'`); return result; }
+        if (g.answer.decision === "revise") {
+          const targetName = step.gateReviseFrom || steps.find((s) => s.name === "author-proposal")?.name || step.name;
+          const target = steps.findIndex((s) => s.name === targetName);
+          const maxIter = step.retry ?? config.maxIterations;
+          if (result.iterations >= maxIter) { await fail(`revise budget exhausted at gate '${step.name}'`); return result; }
+          result.iterations++;
+          emit(opts, result, "revise", g.answer.text ?? "", step.name, phase, {
+            decision: "revise", text: g.answer.text ? redactSecrets(g.answer.text) : undefined, revise_from: targetName,
+          });
+          attempts.push({ step: step.name, ok: false, error: "gate revise requested", outputTail: "" });
+          idx = target >= 0 ? target : idx;
+          continue;
+        }
+      }
       let outcome: StepOutcome;
       try { outcome = await runStep(step); }
       catch (e) { outcome = { ok: false, error: (e as Error).message, outputTail: "" }; }
@@ -560,7 +743,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         const u = s.usage();
         totalTokens += u.input + u.output;
       }
-      result.tokensUsed = Math.max(result.tokensUsed, totalTokens);
+      result.tokensUsed = Math.max(result.tokensUsed, tokenBase + totalTokens);
       if (config.maxTokens > 0 && result.tokensUsed > config.maxTokens) {
         await fail(`token budget exceeded (${result.tokensUsed} > ${config.maxTokens})`);
         return result;
@@ -574,10 +757,13 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
       lastErr = sig;
       if (config.stallGateAfter > 0 && stallStreak >= config.stallGateAfter) {
         result.warnings.push(`stall gate at step '${step.name}' after ${stallStreak} identical failures`);
-        if (opts.approve && !config.skipApprovals) {
-          const ok = await opts.approve(result.runId, step.name);
-          if (!ok) { await fail(`stall gate denied at step '${step.name}': ${outcome.error}`); return result; }
-          stallStreak = 0;
+        if (!config.skipApprovals) {
+          const g = await askGate(step, idx, "stall", phase);
+          if (g.type === "suspend") return await suspendRun(step, idx, "stall", phase, g.snapshot, stallStreak);
+          if (g.type === "error" || g.answer.decision === "reject") {
+            await fail(`stall gate denied at step '${step.name}': ${outcome.error}`); return result;
+          }
+          stallStreak = 0; // approve (or revise-with-feedback): fall through to retry routing
         } else { await fail(`stall gate: ${outcome.error}`); return result; }
       }
       if (step.onFail === "retry_step") {

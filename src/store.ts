@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { RunConfig, RunResult } from "./models.js";
+import type { GateState, ResumeState, RunConfig, RunResult } from "./models.js";
 import type { RunEvent } from "./orchestrator.js";
 import { redactSecrets } from "./util.js";
 
@@ -12,13 +12,17 @@ export interface StoredRequest {
   configPath: string | null;
 }
 
-export type RunStatus = "queued" | "running" | "DONE" | "FAILED" | "CANCELLED" | "INTERRUPTED";
+export type RunStatus = "queued" | "running" | "AWAITING_HUMAN" | "DONE" | "FAILED" | "CANCELLED" | "INTERRUPTED";
 
 export interface RunRecord {
   result: RunResult;
   request: StoredRequest | null;
   status: RunStatus;
   promoted: boolean;
+  /** Set while the run is suspended at a human gate. */
+  gate?: GateState | null;
+  /** Persisted resume state for a suspended (or answered) run. */
+  resume?: ResumeState | null;
 }
 
 export interface MemoryEntry { id: string; workspace: string; content: string; tags: string; runId: string; ts: string }

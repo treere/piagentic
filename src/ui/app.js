@@ -119,7 +119,7 @@ async function showRuns() {
   view.innerHTML = `    <div class="card" id="queueCard" hidden><h2>Queue <button id="resumeQueueBtn" class="ghost">Resume</button></h2><div id="queueBody"></div></div>
     <div class="toolbar">
       <input id="q" type="search" placeholder="Search task or id…" value="${esc(state.q)}">
-      ${["ALL", "RUNNING", "QUEUED", "DONE", "FAILED", "CANCELLED", "INTERRUPTED"].map((s) => `<button class="chip${state.status === s ? " on" : ""}" data-st="${s}">${s}</button>`).join("")}
+      ${["ALL", "RUNNING", "QUEUED", "SUSPENDED", "DONE", "FAILED", "CANCELLED", "INTERRUPTED"].map((s) => `<button class="chip${state.status === s ? " on" : ""}" data-st="${s}">${s}</button>`).join("")}
     </div><div id="runsBody"><p class="muted">Loading…</p></div>`;
   $("#q").oninput = (e) => { state.q = e.target.value; paintRuns(); };
   view.querySelectorAll(".chip").forEach((c) => (c.onclick = () => { state.status = c.dataset.st; showRuns(); }));
@@ -333,7 +333,7 @@ async function showProject(id) {
         <div class="card" id="queueCard" hidden><h2>Queue <button id="resumeQueueBtn" class="ghost">Resume</button></h2><div id="queueBody"></div></div>
     <div class="toolbar">
       <input id="q" type="search" placeholder="Search task or id…" value="${esc(state.q)}">
-      ${["ALL", "RUNNING", "QUEUED", "DONE", "FAILED", "CANCELLED", "INTERRUPTED"].map((s) => `<button class="chip${state.status === s ? " on" : ""}" data-st="${s}">${s}</button>`).join("")}
+      ${["ALL", "RUNNING", "QUEUED", "SUSPENDED", "DONE", "FAILED", "CANCELLED", "INTERRUPTED"].map((s) => `<button class="chip${state.status === s ? " on" : ""}" data-st="${s}">${s}</button>`).join("")}
     </div><div id="runsBody"><p class="muted">Loading…</p></div>`;
   loadMemory(id);
   loadConfig(id);
@@ -418,8 +418,13 @@ async function showRun(runId, follow) {
       </dl>
       ${stepperFor(runId, r.current_step, r.outcome, r.phase_history || [])}
       ${r.outcome === "QUEUED" ? `<div class="card"><b>Queued</b> — position ${r.queue_position ?? "?"} for this workspace <button id="cancelQueuedBtn" class="danger">Cancel</button></div>` : ""}
-      ${r.awaiting_approval ? `<div class="card"><b>Approval required</b> before step <span class="mono">${esc(r.awaiting_approval)}</span>
-        <button id="approveBtn">Approve</button> <button id="rejectBtn" class="danger">Reject</button></div>` : ""}
+      ${r.awaiting_approval ? `<div class="card"><b>Human gate</b> before step <span class="mono">${esc(r.awaiting_approval.step)}</span>
+        ${r.awaiting_approval.kind === "stall" ? '<span class="pill warn">stall</span>' : ""}
+        ${r.awaiting_approval.overdue ? '<span class="pill FAILED">overdue</span>' : ""}
+        <p>${esc(r.awaiting_approval.prompt || "Approval required")}</p>
+        <p class="muted">asked ${timeago(r.awaiting_approval.asked_at)}${r.awaiting_approval.deadline_at ? ` · deadline ${esc(r.awaiting_approval.deadline_at)}` : ""} · the run is suspended; other runs continue meanwhile</p>
+        <p><textarea id="gateText" rows="3" cols="60" placeholder="Feedback for the model (optional)"></textarea></p>
+        <button id="approveBtn">Approve</button> ${r.awaiting_approval.revise_from || r.awaiting_approval.kind === "approval" ? '<button id="reviseBtn">Request revision</button>' : ""} <button id="rejectBtn" class="danger">Reject</button></div>` : ""}
       <div class="actions">
         ${term ? `<button id="retryBtn">Retry with same parameters</button>` : `<button id="cancelBtn" class="danger">Cancel run</button>`}
         <button id="exportBtn" class="ghost">Export JSON</button>
@@ -444,16 +449,18 @@ async function showRun(runId, follow) {
     toast("cancelled queued run");
     showRun(runId);
   });
+  const gateAnswer = async (decision) => {
+    const text = ($("#gateText")?.value || "").trim() || undefined;
+    await api(`/runs/${runId}/answer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision, text }) });
+    toast(decision === "revise" ? "revision requested" : decision);
+    showRun(runId, true);
+  };
   const ab = $("#approveBtn");
-  if (ab) ab.onclick = () => armOrFire(ab, async () => {
-    await api(`/runs/${runId}/approve`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision: "approve" }) });
-    toast("approved");
-  });
+  if (ab) ab.onclick = () => armOrFire(ab, () => gateAnswer("approve"));
+  const vb = $("#reviseBtn");
+  if (vb) vb.onclick = () => armOrFire(vb, () => gateAnswer("revise"));
   const rj = $("#rejectBtn");
-  if (rj) rj.onclick = () => armOrFire(rj, async () => {
-    await api(`/runs/${runId}/approve`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision: "reject" }) });
-    toast("rejected");
-  });
+  if (rj) rj.onclick = () => armOrFire(rj, () => gateAnswer("reject"));
   const kb = $("#cancelBtn");
   if (kb) kb.onclick = () => armOrFire(kb, async () => {
     await api(`/runs/${runId}`, { method: "DELETE" });

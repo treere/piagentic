@@ -1,5 +1,5 @@
-export type Phase = "plan" | "implement" | "test" | "review" | "integrate" | "done" | "failed" | "cancelled";
-export type Outcome = "DONE" | "FAILED" | "CANCELLED";
+export type Phase = "plan" | "implement" | "test" | "review" | "integrate" | "done" | "failed" | "cancelled" | "suspended" | "approval";
+export type Outcome = "DONE" | "FAILED" | "CANCELLED" | "SUSPENDED";
 export type TaskKind = "bugfix" | "feature" | "refactor" | "docs" | "chore";
 export type Risk = "low" | "medium" | "high";
 export const TASK_KINDS: TaskKind[] = ["bugfix", "feature", "refactor", "docs", "chore"];
@@ -88,6 +88,63 @@ export const EMPTY_INTEGRATION: IntegrationResult = {
   mergedInto: "", mergeCommit: "", pushed: false, prUrl: "", error: "",
 };
 
+export interface CheckpointInfo {
+  branch: string;
+  commit: string;
+  baseCommit: string;
+  originalBranch: string;
+  worktree: boolean;
+}
+
+export interface GateSnapshot {
+  planSummary?: string;
+  testPassed?: boolean;
+  review?: string;
+  lastFailure?: string;
+  changedFiles: string[];
+  diffStat: string;
+}
+
+export interface GateState {
+  step: string;
+  stepIndex: number;
+  kind: "approval" | "stall";
+  prompt: string;
+  askedAt: string;
+  deadlineAt: string | null;
+  timeoutPolicy: "abort" | "approve";
+  reviseFrom: string | null;
+  snapshot: GateSnapshot;
+}
+
+export interface AttemptRecord {
+  step: string;
+  ok: boolean;
+  error: string;
+  outputTail: string;
+}
+
+export interface ResumeState {
+  stepIndex: number;
+  iterations: number;
+  phaseHistory: string[];
+  plan: Plan | null;
+  testReport: TestReport | null;
+  review: ReviewVerdict | null;
+  tokensUsed: number;
+  contextPack: string;
+  attempts: AttemptRecord[];
+  lastFailureLine: string;
+  stallStreak: number;
+  humanFeedback: string;
+  checkpoint: CheckpointInfo | null;
+}
+
+export interface SuspensionInfo {
+  gate: GateState;
+  resume: ResumeState;
+}
+
 export interface RunResult {
   runId: string;
   outcome: Outcome;
@@ -106,6 +163,7 @@ export interface RunResult {
   finishedAt: string;
   startedAt: string;
   tokensUsed: number;
+  suspension?: SuspensionInfo | null;
 }
 
 export function newRunId(): string {
@@ -117,6 +175,6 @@ export function emptyResult(task: string, workspaceDir: string): RunResult {
     runId: newRunId(), outcome: "FAILED", phase: "failed", iterations: 0,
     task, workspaceDir, phaseHistory: [], plan: null, testReport: null,
     review: null, integration: { ...EMPTY_INTEGRATION }, error: "", warnings: [],
-    pipelineSource: "", finishedAt: "", startedAt: new Date().toISOString(), tokensUsed: 0,
+    pipelineSource: "", finishedAt: "", startedAt: new Date().toISOString(), tokensUsed: 0, suspension: null,
   };
 }

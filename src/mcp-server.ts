@@ -88,7 +88,13 @@ export async function createMcpControlServer(opts: { storePath: string; allowedR
   server.tool("memory_delete", "Delete a memory entry by id (workspace scope)", { workspace: z.string(), entry_id: z.string() }, async ({ workspace, entry_id }) =>
     text({ ok: store.deleteMemory(entry_id) }));
   server.tool("run_approve", "Resolve a human approval gate for a run", { run_id: z.string(), approved: z.boolean() }, async ({ run_id, approved }) =>
-    text({ ok: executor.approve(run_id, approved) }));
+    text(executor.answer(run_id, { decision: approved ? "approve" : "reject" })));
+  server.tool("run_answer", "Answer a suspended run's human gate with a decision and optional feedback text that reaches the model on resume", {
+    run_id: z.string(),
+    decision: z.enum(["approve", "revise", "reject"]),
+    text: z.string().optional(),
+  }, async ({ run_id, decision, text: answerText }) =>
+    text(executor.answer(run_id, { decision, text: answerText })));
   return { server, store, executor };
 }
 

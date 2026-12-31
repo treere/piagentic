@@ -1,14 +1,15 @@
-import { emptyResult, type RunConfig } from "./models.js";
-import { runTask, type RunEvent } from "./orchestrator.js";
+import { emptyResult, type GateState, type ResumeState, type RunConfig } from "./models.js";
+import { runTask, SUSPEND_GATE, type GateAnswer, type RunEvent } from "./orchestrator.js";
 import type { SessionFactory } from "./agent-session.js";
 import { RunStore, memoryDigest, type RunRecord, type StoredRequest } from "./store.js";
 import { resolvePipeline } from "./config.js";
+import { redactSecrets } from "./util.js";
 
 interface ActiveRun {
   controller: AbortController;
-  approveResolve: ((ok: boolean) => void) | null;
-  approveStep: string;
 }
+
+export type AnswerApplied = "approve" | "revise" | "rejected" | "timeout-abort" | "timeout-auto-approve";
 
 export class Executor {
   private queues = new Map<string, string[]>(); // workspace -> runIds FIFO
@@ -56,6 +57,7 @@ export class Executor {
     const rec = this.store.getRun(runId);
     if (!rec?.request) return null;
     if (rec.status === "queued" || rec.status === "running") return rec;
+    if (rec.status === "AWAITING_HUMAN") return null;
     return this.submit(structuredClone(rec.request));
   }
 
@@ -77,8 +79,26 @@ export class Executor {
   }
 
   cancel(runId: string): boolean {
+    const suspended = this.store.getRun(runId);
+    if (suspended?.status === "AWAITING_HUMAN") {
+      // Workspace was already checkpointed/cleaned at suspend time.
+      suspended.status = "CANCELLED";
+      suspended.result.outcome = "CANCELLED";
+      suspended.result.phase = "cancelled";
+      suspended.result.error = "cancelled while suspended";
+      suspended.result.finishedAt = new Date().toISOString();
+      suspended.result.suspension = null;
+      suspended.gate = null;
+      suspended.resume = null;
+      this.store.upsertRun(suspended);
+      const e: RunEvent = { runId, ts: new Date().toISOString(), kind: "cancelled", message: "cancelled while suspended" };
+      this.store.addEvent(e);
+      this.emit(e);
+      this.pump(suspended.result.workspaceDir);
+      return true;
+    }
     const a = this.active.get(runId);
-    if (a) { a.controller.abort(); a.approveResolve?.(false); return true; }
+    if (a) { a.controller.abort(); return true; }
     // queued: remove from queue and mark cancelled
     for (const [ws, q] of this.queues) {
       const i = q.indexOf(runId);
@@ -96,25 +116,94 @@ export class Executor {
     return false;
   }
 
-  pendingApproval(runId: string): string | null {
-    const a = this.active.get(runId);
-    return a?.approveResolve ? a.approveStep : null;
+  pendingApproval(runId: string): GateState | null {
+    return this.store.getRun(runId)?.gate ?? null;
   }
 
-  approve(runId: string, ok: boolean): boolean {
-    const a = this.active.get(runId);
-    if (!a?.approveResolve) return false;
-    const step = a.approveStep;
-    a.approveResolve(ok);
-    a.approveResolve = null;
-    const e: RunEvent = {
-      runId, ts: new Date().toISOString(),
-      kind: ok ? "approval_granted" : "approval_rejected",
-      step, message: ok ? "approved" : "rejected", data: { step, ok },
+  /** Backwards-compatible boolean approve (delegates to answer()). */
+  approve(runId: string, ok: boolean, text?: string): boolean {
+    return this.answer(runId, { decision: ok ? "approve" : "reject", text }).ok;
+  }
+
+  /**
+   * Answer a suspended run's gate. Applies the lazy timeout policy against
+   * the persisted deadline, records the (redacted) feedback, and either
+   * fails the run (reject / timeout-abort) or re-enqueues it at the front
+   * of its workspace queue with adjusted resume state.
+   */
+  answer(runId: string, ans: GateAnswer): { ok: boolean; applied?: AnswerApplied } {
+    const rec = this.store.getRun(runId);
+    if (!rec || rec.status !== "AWAITING_HUMAN" || !rec.gate || !rec.resume || !rec.request) return { ok: false };
+    const gate = rec.gate;
+    const ws = rec.result.workspaceDir;
+    const emitEv = (kind: string, message: string, data?: Record<string, unknown>) => {
+      const e: RunEvent = { runId, ts: new Date().toISOString(), kind, step: gate.step, message, data: { step: gate.step, ...(data ?? {}) } };
+      this.store.addEvent(e);
+      this.emit(e);
     };
-    this.store.addEvent(e);
-    this.emit(e);
-    return true;
+    const finishFailed = (error: string) => {
+      rec.status = "FAILED";
+      rec.result.outcome = "FAILED";
+      rec.result.phase = "failed";
+      rec.result.error = error;
+      rec.result.finishedAt = new Date().toISOString();
+      rec.result.suspension = null;
+      rec.gate = null;
+      rec.resume = null;
+      this.store.upsertRun(rec);
+      this.pump(ws);
+    };
+
+    let decision = ans.decision;
+    let applied: AnswerApplied = ans.decision === "reject" ? "rejected" : ans.decision;
+    if (gate.deadlineAt && Date.now() > Date.parse(gate.deadlineAt)) {
+      if (gate.timeoutPolicy === "abort") {
+        emitEv("approval_timeout", `gate timed out at step '${gate.step}'`, { decision: "reject" });
+        finishFailed(`approval timeout at gate '${gate.step}'`);
+        return { ok: true, applied: "timeout-abort" };
+      }
+      decision = "approve";
+      applied = "timeout-auto-approve";
+      emitEv("approval_granted", "auto-approved on gate timeout", { decision: "approve", auto: true });
+    } else if (decision === "reject") {
+      emitEv("approval_rejected", ans.text ?? "rejected", { decision: "reject", text: ans.text ? redactSecrets(ans.text) : undefined });
+      finishFailed(`gate rejected at step '${gate.step}'`);
+      return { ok: true, applied: "rejected" };
+    } else {
+      emitEv("approval_granted", ans.text ?? "approved", { decision, text: ans.text ? redactSecrets(ans.text) : undefined });
+    }
+
+    const resume: ResumeState = { ...rec.resume };
+    if (ans.text) resume.humanFeedback = ans.text;
+    if (decision === "revise") {
+      let target = gate.stepIndex;
+      try {
+        const pipeline = resolvePipeline(ws, this.defaultConfigPath ?? rec.request.configPath, rec.request.config.pipelineName);
+        const byName = gate.reviseFrom ? pipeline.steps.findIndex((s) => s.name === gate.reviseFrom) : -1;
+        const authorIdx = pipeline.steps.findIndex((s) => s.name === "author-proposal");
+        target = byName >= 0 ? byName : authorIdx >= 0 ? authorIdx : gate.stepIndex;
+      } catch { /* keep the gate step as fallback */ }
+      resume.iterations++;
+      if (resume.iterations > rec.request.config.maxIterations) {
+        finishFailed(`revise budget exhausted at gate '${gate.step}'`);
+        return { ok: true, applied: "rejected" };
+      }
+      resume.stepIndex = target;
+    } else {
+      resume.stepIndex = gate.stepIndex;
+      if (gate.kind === "stall") resume.stallStreak = 0;
+    }
+    rec.status = "queued";
+    rec.promoted = true;
+    rec.gate = null;
+    rec.resume = resume;
+    rec.result.suspension = null;
+    this.store.upsertRun(rec);
+    const q = this.queues.get(ws) ?? [];
+    q.unshift(runId);
+    this.queues.set(ws, q);
+    this.pump(ws);
+    return { ok: true, applied };
   }
 
   resumeQueue(workspace: string): void {
@@ -145,7 +234,7 @@ export class Executor {
     const req = rec0.request;
     this.runningByWorkspace.add(workspace);
     const controller = new AbortController();
-    const active: ActiveRun = { controller, approveResolve: null, approveStep: "" };
+    const active: ActiveRun = { controller };
     this.active.set(runId, active);
     rec0.status = "running";
     // keep the preallocated run id? runTask generates a new one; simpler: let runTask own ids and remap.
@@ -163,15 +252,37 @@ export class Executor {
         signal: controller.signal,
         memoryDigest: memoryDigest(this.store, req.workspaceDir),
         onEvent: (e) => onEvent({ ...e, runId }),
-        approve: (_rid, step) => new Promise<boolean>((resolve) => {
-          active.approveResolve = resolve; active.approveStep = step;
-          onEvent({ runId, ts: new Date().toISOString(), kind: "approval_requested", step, message: `approval requested for step '${step}'` });
-        }),
+        resume: rec0.resume ?? undefined,
+        humanGate: async (gateReq) => {
+          // Non-blocking: persist the gate and suspend immediately. The
+          // orchestrator checkpoints the workspace and returns SUSPENDED;
+          // answer() re-enqueues the run when a human responds.
+          const now = Date.now();
+          const gate: GateState = {
+            step: gateReq.step, stepIndex: gateReq.stepIndex, kind: gateReq.kind, prompt: gateReq.prompt,
+            askedAt: new Date(now).toISOString(),
+            deadlineAt: gateReq.timeoutSec > 0 ? new Date(now + gateReq.timeoutSec * 1000).toISOString() : null,
+            timeoutPolicy: gateReq.timeoutPolicy, reviseFrom: gateReq.reviseFrom, snapshot: gateReq.context,
+          };
+          const rec = this.store.getRun(runId);
+          if (rec) { rec.gate = gate; this.store.upsertRun(rec); }
+          return SUSPEND_GATE;
+        },
       });
-      const rec: RunRecord = { result: { ...result, runId }, request: req, status: result.outcome, promoted: false };
-      this.store.upsertRun(rec);
-      if (result.outcome !== "DONE" && pipeline.project.pauseQueueOnFailure) {
-        this.store.setQueuePaused(workspace, true);
+      const mapped = { ...result, runId };
+      if (result.outcome === "SUSPENDED" && result.suspension) {
+        const rec: RunRecord = {
+          result: mapped, request: req, status: "AWAITING_HUMAN", promoted: false,
+          gate: result.suspension.gate, resume: result.suspension.resume,
+        };
+        this.store.upsertRun(rec);
+      } else {
+        const status = result.outcome === "DONE" ? "DONE" : result.outcome === "CANCELLED" ? "CANCELLED" : "FAILED";
+        const rec: RunRecord = { result: mapped, request: req, status, promoted: false, gate: null, resume: null };
+        this.store.upsertRun(rec);
+        if ((result.outcome === "FAILED" || result.outcome === "CANCELLED") && pipeline.project.pauseQueueOnFailure) {
+          this.store.setQueuePaused(workspace, true);
+        }
       }
     } catch (e) {
       const rec = this.store.getRun(runId);

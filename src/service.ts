@@ -91,7 +91,7 @@ function summarize(rec: RunRecord) {
   return {
     run_id: r.runId, id: r.runId, task: r.task, workspace: r.workspaceDir, workspace_dir: r.workspaceDir,
     // Dashboard contract: queued/running runs report those as the outcome.
-    outcome: rec.status === "queued" ? "QUEUED" : rec.status === "running" ? "RUNNING" : r.outcome,
+    outcome: rec.status === "queued" ? "QUEUED" : rec.status === "running" ? "RUNNING" : rec.status === "AWAITING_HUMAN" ? "SUSPENDED" : r.outcome,
     phase: r.phase, status: rec.status, iterations: r.iterations,
     phase_history: r.phaseHistory, plan: r.plan, test_report: r.testReport, review: r.review,
     integration: r.integration, error: r.error, warnings: r.warnings,
@@ -147,7 +147,16 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
   const enrich = (rec: RunRecord, qpos?: Map<string, number>) => ({
     ...summarize(rec),
     current_step: rec.status === "running" ? currentStepFor(rec.result.runId) : null,
-    awaiting_approval: executor.pendingApproval(rec.result.runId),
+    awaiting_approval: (() => {
+      const g = executor.pendingApproval(rec.result.runId);
+      if (!g) return null;
+      return {
+        step: g.step, kind: g.kind, prompt: g.prompt,
+        asked_at: g.askedAt, deadline_at: g.deadlineAt,
+        overdue: !!g.deadlineAt && Date.now() > Date.parse(g.deadlineAt),
+        revise_from: g.reviseFrom,
+      };
+    })(),
     queue_position: qpos?.get(rec.result.runId) ?? null,
   });
 
@@ -377,7 +386,7 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
         return sendJson(res, 404, { error: "not found" });
       }
 
-      const runMatch = path.match(/^\/runs\/([^/]+)(?:\/(events|diff|retry|approve|promote))?$/);
+      const runMatch = path.match(/^\/runs\/([^/]+)(?:\/(events|diff|retry|approve|answer|promote))?$/);
       if (runMatch) {
         const id = decodeURIComponent(runMatch[1]);
         const action = runMatch[2];
@@ -385,7 +394,7 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
         if (!rec) return sendJson(res, 404, { error: "run not found" });
         if (req.method === "GET" && !action) return sendJson(res, 200, { ...enrich(rec, queuePositions()), events: store.listEvents(id, 0, 1000).map((x) => x.event) });
         if (req.method === "DELETE" && !action) {
-          if (!terminal.has(rec.status) && (executor.isActive(id) || rec.status === "queued")) {
+          if (!terminal.has(rec.status) && (executor.isActive(id) || rec.status === "queued" || rec.status === "AWAITING_HUMAN")) {
             const ok = executor.cancel(id);
             return sendJson(res, ok ? 202 : 409, { ok, run_id: id });
           }
@@ -431,11 +440,13 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
           if (!nr) return sendJson(res, 409, { error: "run cannot be retried" });
           return sendJson(res, 202, { run_id: nr.result.runId, id: nr.result.runId });
         }
-        if (req.method === "POST" && action === "approve") {
+        if (req.method === "POST" && (action === "approve" || action === "answer")) {
           const body = await readBody(req);
-          const decision = body.decision === "reject" || body.approved === false ? false : true;
-          const ok = executor.approve(id, decision);
-          return sendJson(res, ok ? 200 : 409, { ok });
+          const rawDecision = body.decision === "reject" || body.approved === false ? "reject"
+            : body.decision === "revise" ? "revise" : "approve";
+          const text = typeof body.text === "string" && body.text ? body.text : undefined;
+          const res2 = executor.answer(id, { decision: rawDecision as "approve" | "revise" | "reject", text });
+          return sendJson(res, res2.ok ? 200 : 409, res2.ok ? { ok: true, applied: res2.applied } : { error: "run is not waiting at a gate" });
         }
         if (req.method === "POST" && action === "promote") {
           const ok = executor.promote(id);

@@ -31,6 +31,11 @@ export interface StepDef {
   verify: boolean;
   model: string | null;
   when: string;
+  gate: boolean;
+  gatePrompt: string;
+  gateTimeout: number; // seconds, 0 = wait indefinitely
+  gateOnTimeout: "abort" | "approve";
+  gateReviseFrom: string;
 }
 export interface DoneWhen { plan: boolean; testsPassed: boolean; approved: boolean; committed: boolean }
 export interface ProjectConfig {
@@ -127,13 +132,28 @@ export function parsePipeline(text: string, source: string, baseDir: string | nu
       retryFrom: str(r.retry_from), retry: typeof r.retry === "number" ? r.retry : null,
       phase: str(r.phase), verify: bool(r.verify, false),
       model: str(r.model) || null, when: str(r.when),
+      gate: bool(r.gate, false),
+      gatePrompt: str(r.gate_prompt),
+      gateTimeout: typeof r.gate_timeout === "number" ? r.gate_timeout : 0,
+      gateOnTimeout: str(r.gate_on_timeout, "abort") === "approve" ? "approve" as const : "abort" as const,
+      gateReviseFrom: str(r.gate_revise_from),
     } as StepDef;
   });
   // onFail fix-up (kept explicit for clarity)
   ((raw.steps as unknown[]) ?? []).forEach((s, i) => {
     if (str(record(s).on_fail) === "retry_step") steps[i].onFail = "retry_step";
+    const policy = str(record(s).gate_on_timeout);
+    if (policy && policy !== "abort" && policy !== "approve") {
+      throw new Error(`invalid gate_on_timeout '${policy}' in step '${steps[i].name}': expected abort|approve`);
+    }
   });
   for (const s of steps) if (!s.name) throw new Error(`step without name in ${source}`);
+  for (const s of steps) {
+    if (s.gateTimeout < 0) throw new Error(`invalid gate_timeout in step '${s.name}': must be >= 0`);
+    if (s.gateReviseFrom && !steps.some((x) => x.name === s.gateReviseFrom)) {
+      throw new Error(`invalid gate_revise_from in step '${s.name}': no step named '${s.gateReviseFrom}'`);
+    }
+  }
   for (const s of steps) {
     if (!s.when) continue;
     try { validateWhen(s.when); }

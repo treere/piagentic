@@ -110,11 +110,18 @@ approved = true
 committed = true
 `;
 
-async function stdinApprove(_runId: string, step: string): Promise<boolean> {
+async function stdinGate(req: import("./orchestrator.js").GateRequest): Promise<import("./orchestrator.js").GateAnswer> {
   const rl = createInterface({ input: process.stdin, output: process.stderr });
-  const answer: string = await new Promise((res) => rl.question(`Approval required for step '${step}'. Approve? [y/N] `, res));
+  const ask = (q: string): Promise<string> => new Promise((res) => rl.question(q, res));
+  const head = req.prompt ? `Human gate at step '${req.step}': ${req.prompt}\n` : `Approval required for step '${req.step}'.\n`;
+  const raw = (await ask(`${head}Approve, revise, or reject? [approve] `)).trim().toLowerCase();
+  const decision = raw.startsWith("rev") ? "revise" as const : raw.startsWith("rej") ? "reject" as const : "approve" as const;
+  let text: string | undefined;
+  if (decision === "revise" || req.prompt) {
+    text = (await ask("Feedback for the model (optional, blank to skip): ")).trim() || undefined;
+  }
   rl.close();
-  return /^y(es)?$/i.test(answer.trim());
+  return { decision, text };
 }
 
 function baseConfig(args: Args): RunConfig {
@@ -151,7 +158,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         configPath: get(args, "config") || null,
         storePath: get(args, "store-dir", ".dev_swarm_runs") ? join(get(args, "store-dir", ".dev_swarm_runs"), "runs.db") : dbPath,
         sessionFactory: piSessionFactory,
-        approve: stdinApprove,
+        humanGate: stdinGate,
         onEvent: (e) => { if (e.kind === "step_started") console.error(`[${result0(e)}] ${e.step}`); },
       });
       function result0(e: { phase?: string }) { return e.phase ?? "…"; }

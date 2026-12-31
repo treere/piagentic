@@ -24,6 +24,8 @@ export interface RunTaskOptions {
   storePath?: string | null;
   sessionFactory: SessionFactory;
   approve?: RunOptions["approve"];
+  humanGate?: RunOptions["humanGate"];
+  resume?: RunOptions["resume"];
   signal?: AbortSignal;
   onEvent?: (e: RunEvent) => void;
   useMemory?: boolean;
@@ -44,6 +46,8 @@ export async function runTaskEntry(task: string, workspaceDir: string, config: R
       env,
       memoryDigest: digest,
       approve: opts.approve,
+      humanGate: opts.humanGate,
+      resume: opts.resume,
       signal: opts.signal,
       onEvent: (e) => {
         store?.addEvent(e);
@@ -52,7 +56,11 @@ export async function runTaskEntry(task: string, workspaceDir: string, config: R
     });
     if (store) {
       const rec: RunRecord = {
-        result, status: result.outcome, promoted: false,
+        result,
+        status: result.outcome === "DONE" ? "DONE" : result.outcome === "CANCELLED" ? "CANCELLED" : result.outcome === "SUSPENDED" ? "AWAITING_HUMAN" : "FAILED",
+        promoted: false,
+        gate: result.suspension?.gate ?? null,
+        resume: result.suspension?.resume ?? null,
         request: { task, workspaceDir, config, configPath: opts.configPath ?? null },
       };
       store.upsertRun(rec);
