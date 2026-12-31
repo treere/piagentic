@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { startService, type ServiceOptions } from "../src/service.js";
-import type { SessionFactory } from "../src/agent-session.js";
 import { scriptedFactory, json } from "./helpers/scripted-pi.js";
 
 function makeRepo(name: string): string {

@@ -16,7 +16,7 @@ export function workspaceLockPath(ws: string): string {
   return join(tmpdir(), `piagentic-ws-${hash}.lock`);
 }
 
-export function isPidAlive(pid: number): boolean {
+function isPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;

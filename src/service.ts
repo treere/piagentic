@@ -8,7 +8,6 @@ import { resolvePipeline, listNamedPipelines, CONFIG_DIR, LEGACY_CONFIG_DIR, CON
 import { Executor } from "./executor.js";
 import { RunStore, type RunRecord, type StoredRequest } from "./store.js";
 import * as git from "./git.js";
-import { slugify } from "./util.js";
 
 export interface ServiceOptions {
   storePath: string;
@@ -475,4 +474,3 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
   };
 }
 
-export { slugify, dirname as _dirname };

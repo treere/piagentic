@@ -284,4 +284,3 @@ export class Executor {
   }
 }
 
-export function configFromStored(c: RunConfig): RunConfig { return { ...c }; }

@@ -3,7 +3,7 @@ import { join, resolve, dirname } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { readFileSync as rf } from "node:fs";
 
-export interface McpServerDef {
+interface McpServerDef {
   command?: string; args?: string[]; url?: string; tools?: string[];
   env?: Record<string, string>; headers?: Record<string, string>;
   cwd?: string; description?: string;
@@ -41,8 +41,8 @@ export interface StepDef {
   gateOnTimeout: "abort" | "approve";
   gateReviseFrom: string;
 }
-export interface DoneWhen { plan: boolean; testsPassed: boolean; approved: boolean; committed: boolean }
-export interface ProjectConfig {
+interface DoneWhen { plan: boolean; testsPassed: boolean; approved: boolean; committed: boolean }
+interface ProjectConfig {
   worktreeSupported: boolean;
   worktreeDefault: boolean;
   commitToBase: boolean;
@@ -65,7 +65,7 @@ export interface PipelineConfig {
   warnings: string[];
 }
 
-export const DEFAULT_AGENT_SYSTEM_PROMPTS: Record<string, string> = {
+const DEFAULT_AGENT_SYSTEM_PROMPTS: Record<string, string> = {
   planner: "You are a senior planner. Respond with a concise engineering plan.",
   coder: "You are a senior engineer. Make the smallest complete code change.",
   tester: "You are a meticulous tester. Report command results exactly.",

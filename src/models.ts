@@ -1,8 +1,7 @@
-export type Phase = "plan" | "implement" | "test" | "review" | "integrate" | "done" | "failed" | "cancelled" | "suspended" | "approval";
-export type Outcome = "DONE" | "FAILED" | "CANCELLED" | "SUSPENDED";
-export type TaskKind = "bugfix" | "feature" | "refactor" | "docs" | "chore";
-export type Risk = "low" | "medium" | "high";
-export const TASK_KINDS: TaskKind[] = ["bugfix", "feature", "refactor", "docs", "chore"];
+type Phase = "plan" | "implement" | "test" | "review" | "integrate" | "done" | "failed" | "cancelled" | "suspended" | "approval";
+type Outcome = "DONE" | "FAILED" | "CANCELLED" | "SUSPENDED";
+type TaskKind = "bugfix" | "feature" | "refactor" | "docs" | "chore";
+type Risk = "low" | "medium" | "high";
 export const RISK_ORDER: Record<string, number> = { low: 0, medium: 1, high: 2 };
 
 export interface RunConfig {
@@ -48,7 +47,7 @@ export interface Plan {
 }
 
 /** Tester / verify-command output. `incomplete` means verification was never declared/passed. */
-export interface TestReport {
+interface TestReport {
   passed: boolean;
   incomplete: boolean;
   command: string;
@@ -68,7 +67,7 @@ export interface ReviewVerdict {
 }
 
 /** Integrator (git closure) output: commit/branch/publication facts for the run record. */
-export interface IntegrationResult {
+interface IntegrationResult {
   committed: boolean;
   branch: string;
   commit: string;
@@ -81,7 +80,7 @@ export interface IntegrationResult {
   error: string;
 }
 
-export const EMPTY_INTEGRATION: IntegrationResult = {
+const EMPTY_INTEGRATION: IntegrationResult = {
   committed: false, branch: "", commit: "", baseCommit: "", merged: false,
   mergedInto: "", mergeCommit: "", pushed: false, prUrl: "", error: "",
 };
@@ -108,7 +107,7 @@ export interface GateState {
   reviseFrom: string | null;
 }
 
-export interface AttemptRecord {
+interface AttemptRecord {
   step: string;
   ok: boolean;
   error: string;
@@ -133,7 +132,7 @@ export interface ResumeState {
   checkpoint: CheckpointInfo | null;
 }
 
-export interface SuspensionInfo {
+interface SuspensionInfo {
   gate: GateState;
   resume: ResumeState;
 }
@@ -159,7 +158,7 @@ export interface RunResult {
   suspension?: SuspensionInfo | null;
 }
 
-export function newRunId(): string {
+function newRunId(): string {
   return Math.random().toString(16).slice(2, 14).padEnd(12, "0");
 }
 

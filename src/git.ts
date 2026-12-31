@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { slugify } from "./util.js";
 
-export class GitPolicyError extends Error {}
+class GitPolicyError extends Error {}
 
 export function git(cwd: string, args: string[], timeoutMs = 60000): { status: number; stdout: string; stderr: string } {
   const r = spawnSync("git", args, { cwd, encoding: "utf8", timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 });
@@ -62,9 +62,6 @@ export function mergeBranch(cwd: string, branch: string, into: string, message: 
   must(cwd, ["merge", "--no-ff", branch, "-m", message]);
   return headCommit(cwd);
 }
-export function worktreeAdd(cwd: string, branch: string, path: string, startPoint = "HEAD"): void {
-  must(cwd, ["worktree", "add", path, branch.startsWith("agent/") && !branchExists(cwd, branch) ? "HEAD" : branch === "" ? startPoint : branch]);
-}
 export function worktreeAddNew(cwd: string, branch: string, path: string, startPoint = "HEAD"): void {
   must(cwd, ["worktree", "add", "-b", branch, path, startPoint]);
 }
@@ -77,9 +74,7 @@ export function listAgentBranches(cwd: string, mergedOnly = true): string[] {
   return git(cwd, args).stdout.split("\n").map((l) => l.replace(/^[\s*]+/, "").trim()).filter((l) => l.startsWith("agent/"));
 }
 export function deleteBranch(cwd: string, name: string): void { git(cwd, ["branch", "-D", name]); }
-export function mergeBase(cwd: string, a: string, b: string): string { return git(cwd, ["merge-base", a, b]).stdout.trim(); }
-
-export function findPrCli(): { name: string; bin: string } | null {
+function findPrCli(): { name: string; bin: string } | null {
   for (const [name, bin] of [["gh", "gh"], ["glab", "glab"]] as const) {
     const r = spawnSync(bin, ["--version"], { encoding: "utf8" });
     if (r.status === 0) return { name, bin };

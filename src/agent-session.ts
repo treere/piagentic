@@ -151,7 +151,7 @@ function extractUsage(messages: unknown[]): { input: number; output: number } {
 }
 
 /** Guard extension factory: blocks writes outside workspace / inside .git, and bash escapes for non-tester roles are already impossible (bash not enabled). */
-export function guardExtensionFactory(workspaceRoot: string) {
+function guardExtensionFactory(workspaceRoot: string) {
   const root = resolve(workspaceRoot);
   return (pi: {
     on(event: "tool_call", handler: (e: { toolName: string; input: Record<string, unknown> }) => Promise<{ block: boolean; reason: string } | undefined>): void;
@@ -171,7 +171,7 @@ export function guardExtensionFactory(workspaceRoot: string) {
   };
 }
 
-export function runCheckToolDefinition(argv: string[], cwd: string, timeoutSec: number) {
+function runCheckToolDefinition(argv: string[], cwd: string, timeoutSec: number) {
   return {
     name: "run_check",
     label: "Run check",

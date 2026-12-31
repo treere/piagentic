@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, relative } from "node:path";
@@ -16,7 +16,7 @@ import * as git from "./git.js";
 import { redactSecrets, cap, tail, classifyTask } from "./util.js";
 import { acquireWorkspaceLock, WorkspaceLockBusyError, type WorkspaceLock } from "./workspace-lock.js";
 
-export class WorkspaceBusyError extends Error {}
+class WorkspaceBusyError extends Error {}
 const busyWorkspaces = new Set<string>();
 
 export interface RunEvent {
@@ -42,8 +42,8 @@ export interface GateAnswer {
 
 /** Returned by a HumanGateFn to suspend the run instead of answering now. */
 export const SUSPEND_GATE = { suspended: true } as const;
-export type SuspendSignal = typeof SUSPEND_GATE;
-export type HumanGateFn = (req: GateRequest) => Promise<GateAnswer | SuspendSignal>;
+type SuspendSignal = typeof SUSPEND_GATE;
+type HumanGateFn = (req: GateRequest) => Promise<GateAnswer | SuspendSignal>;
 
 export interface RunOptions {
   pipeline?: PipelineConfig;
@@ -867,4 +867,3 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
   }
 }
 
-export { runArgv };

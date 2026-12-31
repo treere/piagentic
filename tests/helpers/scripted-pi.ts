@@ -11,7 +11,7 @@ import type { SessionFactory, SessionLike, SessionRequest } from "../../src/agen
  * (briefs) exactly like they would with a real model.
  */
 
-export interface ScriptToolCall {
+interface ScriptToolCall {
   name: string;
   args?: unknown;
   result?: unknown;
@@ -19,7 +19,7 @@ export interface ScriptToolCall {
   durationMs?: number;
 }
 
-export interface ScriptStep {
+interface ScriptStep {
   /** Final assistant text for this call (usually a JSON object). */
   text?: string;
   /** Files to write into the session cwd before returning. */
@@ -38,7 +38,7 @@ export interface ScriptStep {
   hang?: boolean;
 }
 
-export interface ScriptContext {
+interface ScriptContext {
   role: string;
   name: string;
   cwd: string;
