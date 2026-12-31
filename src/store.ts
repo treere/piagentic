@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { GateState, ResumeState, RunConfig, RunResult } from "./models.js";
+import type { RunConfig, RunResult } from "./models.js";
 import type { RunEvent } from "./orchestrator.js";
 import { redactSecrets } from "./util.js";
 
@@ -19,10 +19,6 @@ export interface RunRecord {
   request: StoredRequest | null;
   status: RunStatus;
   promoted: boolean;
-  /** Set while the run is suspended at a human gate. */
-  gate?: GateState | null;
-  /** Persisted resume state for a suspended (or answered) run. */
-  resume?: ResumeState | null;
 }
 
 export class RunStore {

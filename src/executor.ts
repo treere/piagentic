@@ -89,8 +89,6 @@ export class Executor {
       suspended.result.error = "cancelled while suspended";
       suspended.result.finishedAt = new Date().toISOString();
       suspended.result.suspension = null;
-      suspended.gate = null;
-      suspended.resume = null;
       this.store.upsertRun(suspended);
       const e: RunEvent = { runId, ts: new Date().toISOString(), kind: "cancelled", message: "cancelled while suspended" };
       this.store.addEvent(e);
@@ -118,7 +116,8 @@ export class Executor {
   }
 
   pendingApproval(runId: string): GateState | null {
-    return this.store.getRun(runId)?.gate ?? null;
+    const rec = this.store.getRun(runId);
+    return rec?.status === "AWAITING_HUMAN" ? rec.result.suspension?.gate ?? null : null;
   }
 
   /** Backwards-compatible boolean approve (delegates to answer()). */
@@ -134,8 +133,9 @@ export class Executor {
    */
   answer(runId: string, ans: GateAnswer): { ok: boolean; applied?: AnswerApplied } {
     const rec = this.store.getRun(runId);
-    if (!rec || rec.status !== "AWAITING_HUMAN" || !rec.gate || !rec.resume || !rec.request) return { ok: false };
-    const gate = rec.gate;
+    const susp = rec?.result.suspension;
+    if (!rec || rec.status !== "AWAITING_HUMAN" || !susp?.gate || !susp.resume || !rec.request) return { ok: false };
+    const gate = susp.gate;
     const ws = rec.result.workspaceDir;
     const emitEv = (kind: string, message: string, data?: Record<string, unknown>) => {
       const e: RunEvent = { runId, ts: new Date().toISOString(), kind, step: gate.step, message, data: { step: gate.step, ...(data ?? {}) } };
@@ -149,8 +149,6 @@ export class Executor {
       rec.result.error = error;
       rec.result.finishedAt = new Date().toISOString();
       rec.result.suspension = null;
-      rec.gate = null;
-      rec.resume = null;
       this.store.upsertRun(rec);
       this.pump(ws);
     };
@@ -174,7 +172,7 @@ export class Executor {
       emitEv("approval_granted", ans.text ?? "approved", { decision, text: ans.text ? redactSecrets(ans.text) : undefined });
     }
 
-    const resume: ResumeState = { ...rec.resume };
+    const resume: ResumeState = { ...susp.resume };
     if (ans.text) resume.humanFeedback = ans.text;
     if (decision === "revise") {
       let target = gate.stepIndex;
@@ -196,9 +194,9 @@ export class Executor {
     }
     rec.status = "queued";
     rec.promoted = true;
-    rec.gate = null;
-    rec.resume = resume;
-    rec.result.suspension = null;
+    // Carry the adjusted resume state (feedback/target) for the re-enqueued
+    // run; execute() reads it from result.suspension.resume.
+    rec.result.suspension = { gate, resume };
     this.store.upsertRun(rec);
     const q = this.queues.get(ws) ?? [];
     q.unshift(runId);
@@ -253,33 +251,16 @@ export class Executor {
         signal: controller.signal,
         env: loadDotEnv(req.workspaceDir),
         onEvent: (e) => onEvent({ ...e, runId }),
-        resume: rec0.resume ?? undefined,
-        humanGate: async (gateReq) => {
-          // Non-blocking: persist the gate and suspend immediately. The
-          // orchestrator checkpoints the workspace and returns SUSPENDED;
-          // answer() re-enqueues the run when a human responds.
-          const now = Date.now();
-          const gate: GateState = {
-            step: gateReq.step, stepIndex: gateReq.stepIndex, kind: gateReq.kind, prompt: gateReq.prompt,
-            askedAt: new Date(now).toISOString(),
-            deadlineAt: gateReq.timeoutSec > 0 ? new Date(now + gateReq.timeoutSec * 1000).toISOString() : null,
-            timeoutPolicy: gateReq.timeoutPolicy, reviseFrom: gateReq.reviseFrom, snapshot: gateReq.context,
-          };
-          const rec = this.store.getRun(runId);
-          if (rec) { rec.gate = gate; this.store.upsertRun(rec); }
-          return SUSPEND_GATE;
-        },
+        resume: rec0.result.suspension?.resume ?? undefined,
+        humanGate: async () => SUSPEND_GATE,
       });
       const mapped = { ...result, runId };
       if (result.outcome === "SUSPENDED" && result.suspension) {
-        const rec: RunRecord = {
-          result: mapped, request: req, status: "AWAITING_HUMAN", promoted: false,
-          gate: result.suspension.gate, resume: result.suspension.resume,
-        };
+        const rec: RunRecord = { result: mapped, request: req, status: "AWAITING_HUMAN", promoted: false };
         this.store.upsertRun(rec);
       } else {
         const status = result.outcome === "DONE" ? "DONE" : result.outcome === "CANCELLED" ? "CANCELLED" : "FAILED";
-        const rec: RunRecord = { result: mapped, request: req, status, promoted: false, gate: null, resume: null };
+        const rec: RunRecord = { result: mapped, request: req, status, promoted: false };
         this.store.upsertRun(rec);
         if ((result.outcome === "FAILED" || result.outcome === "CANCELLED") && pipeline.project.pauseQueueOnFailure) {
           this.store.setQueuePaused(workspace, true);

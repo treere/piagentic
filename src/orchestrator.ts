@@ -24,15 +24,6 @@ export interface RunEvent {
   step?: string; phase?: string; message?: string; data?: Record<string, unknown>;
 }
 
-export interface GateContextSnapshot {
-  planSummary?: string;
-  testPassed?: boolean;
-  review?: string;
-  lastFailure?: string;
-  changedFiles: string[];
-  diffStat: string;
-}
-
 export interface GateRequest {
   runId: string;
   step: string;
@@ -42,7 +33,6 @@ export interface GateRequest {
   timeoutSec: number;
   timeoutPolicy: "abort" | "approve";
   reviseFrom: string | null;
-  context: GateContextSnapshot;
 }
 
 export interface GateAnswer {
@@ -448,18 +438,9 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
     const gateFn: HumanGateFn | undefined = opts.humanGate
       ?? (opts.approve ? async (req: GateRequest) => ({ decision: (await opts.approve!(req.runId, req.step)) ? "approve" as const : "reject" as const }) : undefined);
 
-    const gateContext = (): GateContextSnapshot => ({
-      planSummary: result.plan?.summary,
-      testPassed: result.testReport?.passed,
-      review: result.review ? `${result.review.approved ? "approved" : "rejected"}: ${result.review.comments}` : undefined,
-      lastFailure: lastFailureLine || undefined,
-      changedFiles: git.isRepo(execWs) ? git.status(execWs).split("\n").filter(Boolean).map((l) => l.slice(3).trim()) : [],
-      diffStat: git.isRepo(execWs) ? cap(git.diffStat(execWs), 2000) : "",
-    });
-
     type GateOutcome =
       | { type: "answer"; answer: GateAnswer }
-      | { type: "suspend"; snapshot: GateContextSnapshot }
+      | { type: "suspend" }
       | { type: "error"; error: string };
 
     const askGate = async (step: StepDef, stepIndex: number, kind: "approval" | "stall", phase: string): Promise<GateOutcome> => {
@@ -468,14 +449,13 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         return { type: "answer", answer: { decision: "approve" } };
       }
       if (!gateFn) return { type: "error", error: `approval required at step '${step.name}' but no approver configured` };
-      const snapshot = gateContext();
       const req: GateRequest = {
         runId: result.runId, step: step.name, stepIndex, kind,
         prompt: step.gatePrompt, timeoutSec: step.gateTimeout, timeoutPolicy: step.gateOnTimeout,
-        reviseFrom: step.gateReviseFrom || null, context: snapshot,
+        reviseFrom: step.gateReviseFrom || null,
       };
       const res = await gateFn(req);
-      if (res === SUSPEND_GATE || (res as SuspendSignal)?.suspended) return { type: "suspend", snapshot };
+      if (res === SUSPEND_GATE || (res as SuspendSignal)?.suspended) return { type: "suspend" };
       const answer = res as GateAnswer;
       if (answer.text) humanFeedback = answer.text;
       if (answer.decision === "approve" || answer.decision === "reject") {
@@ -488,7 +468,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
 
     const suspendRun = async (
       step: StepDef, stepIndex: number, kind: "approval" | "stall", phase: string,
-      snapshot: GateContextSnapshot, stallStreakVal: number,
+      stallStreakVal: number,
     ): Promise<RunResult> => {
       let checkpoint: CheckpointInfo | null = null;
       if (git.isRepo(execWs)) {
@@ -531,7 +511,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         step: step.name, stepIndex, kind, prompt: step.gatePrompt,
         askedAt: new Date().toISOString(),
         deadlineAt: step.gateTimeout > 0 ? new Date(Date.now() + step.gateTimeout * 1000).toISOString() : null,
-        timeoutPolicy: step.gateOnTimeout, reviseFrom: step.gateReviseFrom || null, snapshot,
+        timeoutPolicy: step.gateOnTimeout, reviseFrom: step.gateReviseFrom || null,
       };
       const resumeState: ResumeState = {
         startedAt: result.startedAt,
@@ -600,7 +580,6 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
           kind: (typeof obj.kind === "string" && ["bugfix", "feature", "refactor", "docs", "chore"].includes(obj.kind)) ? obj.kind as Plan["kind"] : kind as Plan["kind"],
           steps: Array.isArray(obj.steps) ? (obj.steps as unknown[]).filter((x): x is string => typeof x === "string") : [],
           filesToTouch: Array.isArray(obj.files_to_touch) ? (obj.files_to_touch as unknown[]).filter((x): x is string => typeof x === "string") : [],
-          verifyPlan: Array.isArray(obj.verify_plan) ? (obj.verify_plan as unknown[]).filter((x): x is string => typeof x === "string") : [],
         };
         contextPack = buildContextPack(execWs, result.plan.filesToTouch);
         return { ok: true, error: "", outputTail: "" };
@@ -775,7 +754,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
       if (skipGateOnce) resumeGateIndex = -1;
       if ((step.gate || step.uses === "approval") && !skipGateOnce) {
         const g = await askGate(step, idx, "approval", phase);
-        if (g.type === "suspend") return await suspendRun(step, idx, "approval", phase, g.snapshot, stallStreak);
+        if (g.type === "suspend") return await suspendRun(step, idx, "approval", phase, stallStreak);
         if (g.type === "error") { await fail(g.error); return result; }
         if (g.answer.decision === "reject") { await fail(`gate rejected at step '${step.name}'`); return result; }
         if (g.answer.decision === "revise") {
@@ -831,7 +810,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         result.warnings.push(`stall gate at step '${step.name}' after ${stallStreak} identical failures`);
         if (!config.skipApprovals) {
           const g = await askGate(step, idx, "stall", phase);
-          if (g.type === "suspend") return await suspendRun(step, idx, "stall", phase, g.snapshot, stallStreak);
+          if (g.type === "suspend") return await suspendRun(step, idx, "stall", phase, stallStreak);
           if (g.type === "error" || g.answer.decision === "reject") {
             await fail(`stall gate denied at step '${step.name}': ${outcome.error}`); return result;
           }

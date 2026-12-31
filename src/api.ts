@@ -56,8 +56,6 @@ export async function runTaskEntry(task: string, workspaceDir: string, config: R
         result,
         status: result.outcome === "DONE" ? "DONE" : result.outcome === "CANCELLED" ? "CANCELLED" : result.outcome === "SUSPENDED" ? "AWAITING_HUMAN" : "FAILED",
         promoted: false,
-        gate: result.suspension?.gate ?? null,
-        resume: result.suspension?.resume ?? null,
         request: { task, workspaceDir, config, configPath: opts.configPath ?? null },
       };
       store.upsertRun(rec);

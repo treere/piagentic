@@ -185,7 +185,7 @@ describe("executor + service suspend/resume", () => {
       const r = store1.getRun(rec.result.runId);
       return r?.status === "AWAITING_HUMAN" ? r : undefined;
     });
-    expect(suspended.gate?.step).toBe("implement");
+    expect(suspended.result.suspension?.gate.step).toBe("implement");
     expect(git(repo, "branch", "--show-current").trim()).toBe("main");
 
     // Simulate a service restart: new executor over the same store file.

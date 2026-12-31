@@ -50,7 +50,6 @@ export function captureToolForRole(role: string): { name: string; description: s
             kind: { type: "string", enum: ["bugfix", "feature", "refactor", "docs", "chore"] },
             steps: strArr,
             files_to_touch: strArr,
-            verify_plan: strArr,
           },
           required: ["summary"],
         },

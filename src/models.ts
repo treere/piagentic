@@ -39,19 +39,15 @@ export const DEFAULT_RUN_CONFIG: RunConfig = {
   model: null,
 };
 
+/** Planner output. `filesToTouch` drives the shared context pack; `kind` drives routing. */
 export interface Plan {
   summary: string;
   kind: TaskKind;
   steps: string[];
   filesToTouch: string[];
-  verifyPlan: string[];
 }
 
-export interface CodeChange {
-  summary: string;
-  changedFiles: string[];
-}
-
+/** Tester / verify-command output. `incomplete` means verification was never declared/passed. */
 export interface TestReport {
   passed: boolean;
   incomplete: boolean;
@@ -61,6 +57,7 @@ export interface TestReport {
   error: string;
 }
 
+/** Reviewer output, after deterministic risk floors are applied on top of the model's verdict. */
 export interface ReviewVerdict {
   approved: boolean;
   comments: string;
@@ -70,6 +67,7 @@ export interface ReviewVerdict {
   riskSignals: string[];
 }
 
+/** Integrator (git closure) output: commit/branch/publication facts for the run record. */
 export interface IntegrationResult {
   committed: boolean;
   branch: string;
@@ -98,15 +96,7 @@ export interface CheckpointInfo {
   tempBranch?: boolean;
 }
 
-export interface GateSnapshot {
-  planSummary?: string;
-  testPassed?: boolean;
-  review?: string;
-  lastFailure?: string;
-  changedFiles: string[];
-  diffStat: string;
-}
-
+/** Everything needed to answer a suspended gate and resume the run later. */
 export interface GateState {
   step: string;
   stepIndex: number;
@@ -116,7 +106,6 @@ export interface GateState {
   deadlineAt: string | null;
   timeoutPolicy: "abort" | "approve";
   reviseFrom: string | null;
-  snapshot: GateSnapshot;
 }
 
 export interface AttemptRecord {
@@ -126,6 +115,7 @@ export interface AttemptRecord {
   outputTail: string;
 }
 
+/** Persisted mid-run state for resuming a suspended run (artifacts + counters + checkpoint). */
 export interface ResumeState {
   startedAt?: string;
   stepIndex: number;
