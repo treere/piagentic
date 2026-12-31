@@ -4,8 +4,7 @@
   "description": "Automatic software factory: observable Pi-embedded agent team that plans, codes, tests, reviews and integrates software tasks.",
   "type": "module",
   "bin": {
-    "piagentic": "./dist/cli.js",
-    "piagentic-mcp": "./dist/mcp-server.js"
+    "piagentic": "./dist/cli.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && rm -rf dist/ui && cp -r src/ui dist/ui && cp src/default_pipeline.toml dist/default_pipeline.toml",

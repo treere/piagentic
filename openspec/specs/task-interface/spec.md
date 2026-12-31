@@ -66,7 +66,7 @@ The system SHALL provide an `init` command writing a commented starter `devswarm
 - **THEN** the gated step proceeds in the same invocation
 
 ### Requirement: Launch the MCP control server from the CLI
-The system SHALL provide an `mcp` subcommand (and a `piagentic-mcp` entry point) accepting `--db` and repeatable `--allowed-root`, starting the control MCP server on stdio; transport selection is available on the standalone entry point.
+The system SHALL provide an `mcp` subcommand accepting `--db`, repeatable `--allowed-root`, and optional `--transport stdio|http`, `--host` and `--port`, starting the control MCP server.
 
 #### Scenario: Operator launches stdio server for a client
 - **WHEN** an operator or MCP client runs the mcp command with an allowed root

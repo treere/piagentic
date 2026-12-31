@@ -615,9 +615,17 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     case "mcp": {
       const { main: mcpMain } = await import("./mcp-server.js");
       const mcpArgv = ["--db", dbPath];
-      for (let i = 0; i < argv.length; i++)
-        if (argv[i] === "--allowed-root")
-          mcpArgv.push("--allowed-root", argv[i + 1]);
+      for (let i = 0; i < argv.length; i++) {
+        const flag = argv[i];
+        if (
+          flag === "--allowed-root" ||
+          flag === "--transport" ||
+          flag === "--host" ||
+          flag === "--port"
+        ) {
+          mcpArgv.push(flag, argv[i + 1]);
+        }
+      }
       await mcpMain(mcpArgv);
       return 0;
     }
