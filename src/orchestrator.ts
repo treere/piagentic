@@ -11,7 +11,7 @@ import {
   type PipelineConfig, type AgentDef, type StepDef,
 } from "./config.js";
 import type { SessionFactory, SessionLike } from "./agent-session.js";
-import { toMcpConfig, toolsForRole } from "./agent-session.js";
+import { captureToolForRole, toMcpConfig, toolsForRole } from "./agent-session.js";
 import * as git from "./git.js";
 import { redactSecrets, cap, tail, classifyTask } from "./util.js";
 import { acquireWorkspaceLock, WorkspaceLockBusyError, type WorkspaceLock } from "./workspace-lock.js";
@@ -357,6 +357,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         coderCheck: agent.role === "coder" ? pipeline.project.coderCheck : [],
         workspaceRoot: ws,
         mcpServers,
+        captureTool: captureToolForRole(agent.role),
         onEvent: (e) => {
           const ev = (e && typeof e === "object" ? e : {}) as Record<string, unknown>;
           const type = typeof ev.type === "string" ? ev.type : "event";
@@ -576,7 +577,14 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
 
     const runAgentStep = async (agent: AgentDef, step: StepDef): Promise<StepOutcome> => {
       const session = await getSession(agent, step);
-      const jsonInstruction = `\n\nRespond with ONLY a JSON object (no prose, no markdown fences) matching the requested schema. Be efficient: at most a handful of tool calls, never repeat the same call, and finish with the JSON object promptly.`;
+      const captureName = captureToolForRole(agent.role)?.name;
+      const jsonInstruction = captureName
+        ? `\n\nCall ${captureName} with your result object matching the schema above. If tool calling is unavailable, reply with ONLY that JSON object (no prose, no markdown fences). Be efficient: at most a handful of tool calls, never repeat the same call, and finish promptly.`
+        : `\n\nRespond with ONLY a JSON object (no prose, no markdown fences) matching the requested schema. Be efficient: at most a handful of tool calls, never repeat the same call, and finish with the JSON object promptly.`;
+      const capturedObj = (): Record<string, unknown> | null => {
+        const v = session.capturedResult?.();
+        return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+      };
       const askEvacuating = (text: string) => ask(session, text, () => {
         sessions.delete(agent.name);
         try { session.dispose(); } catch { /* ignore */ }
@@ -587,7 +595,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         const prompt = `Plan this task in the workspace. Task: ${task}\nSuggested kind: ${kind}\n${opts.memoryDigest ? `Memory from previous runs:\n${opts.memoryDigest}\n` : ""}${humanFeedback ? `Human feedback (from a suspended gate): ${humanFeedback}\n` : ""}Inspect the repo with your read tools if needed. JSON schema: {"summary": string, "kind": "${kind}", "steps": string[], "files_to_touch": string[], "verify_plan": string[]}${jsonInstruction}`;
         await askEvacuating(prompt);
         text = session.lastText();
-        const obj = parseJsonObject(text);
+        const obj = capturedObj() ?? parseJsonObject(text);
         if (!obj || typeof obj.summary !== "string") return { ok: false, error: "planner returned unparseable output", outputTail: cap(redactSecrets(text), 1000) };
         result.plan = {
           summary: obj.summary as string,
@@ -603,7 +611,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         const prompt = `${buildCoderBrief()}\n\nMake the smallest complete change using your edit/write tools. Then finish with JSON: {"summary": string, "changed_files": string[]}${jsonInstruction}`;
         await askEvacuating(prompt);
         text = session.lastText();
-        const obj = parseJsonObject(text);
+        const obj = capturedObj() ?? parseJsonObject(text);
         const changed = git.isRepo(execWs) ? git.status(execWs).split("\n").filter(Boolean).map((l) => l.slice(3).trim()) : [];
         const summary = obj && typeof obj.summary === "string" ? obj.summary : text.slice(0, 200);
         emit(opts, result, "coder_changed", summary, step.name, "implement", { changedFiles: changed });
@@ -617,7 +625,7 @@ export async function runTask(task: string, workspaceDir: string, config: RunCon
         const prompt = `Review the current change. Task: ${task}\n${result.plan ? `Plan: ${result.plan.summary}` : ""}\nTest report: ${testTail}\nChanged files: ${changed.map((c) => c.path).join(", ")}\nDiff:\n${diff}\n\nJSON schema: {"approved": boolean, "comments": string, "requested_changes": string[], "risk": "low"|"medium"|"high", "risk_reason": string}${jsonInstruction}\nApprove only if minimal and verified. Reject rewrites of test files and changes to test-runner configs.`;
         await askEvacuating(prompt);
         text = session.lastText();
-        const obj = parseJsonObject(text);
+        const obj = capturedObj() ?? parseJsonObject(text);
         if (!obj || typeof obj.approved !== "boolean") return { ok: false, error: "reviewer returned unparseable output", outputTail: cap(redactSecrets(text), 1000) };
         const floor = riskFloor(changed);
         const llmRisk = (["low", "medium", "high"].includes(obj.risk as string) ? obj.risk : "low") as ReviewVerdict["risk"];

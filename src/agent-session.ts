@@ -9,6 +9,8 @@ export interface SessionLike {
   dispose(): void;
   abort(): void;
   modelLabel?: string;
+  /** Arguments captured from the session's submit_* capture tool, if called during the last prompt. */
+  capturedResult?: () => unknown;
 }
 
 export interface SessionRequest {
@@ -27,7 +29,64 @@ export interface SessionRequest {
   workspaceRoot: string;
   /** Agent-side MCP servers resolved from the pipeline config (opt-in per agent). */
   mcpServers?: { name: string; config: Record<string, unknown> }[];
+  /** Structured-output capture tool (submit_plan/submit_changes/submit_review) for this session. */
+  captureTool?: { name: string; description: string; parameters: Record<string, unknown> };
   onEvent?: (event: unknown) => void;
+}
+
+const strArr = { type: "array", items: { type: "string" } };
+
+/** Capture-tool spec per role: the model submits its structured result by calling this tool. */
+export function captureToolForRole(role: string): { name: string; description: string; parameters: Record<string, unknown> } | undefined {
+  switch (role) {
+    case "planner":
+      return {
+        name: "submit_plan",
+        description: "Submit your engineering plan for the task. Call this once you have inspected what you need, with the complete plan object.",
+        parameters: {
+          type: "object",
+          properties: {
+            summary: { type: "string" },
+            kind: { type: "string", enum: ["bugfix", "feature", "refactor", "docs", "chore"] },
+            steps: strArr,
+            files_to_touch: strArr,
+            verify_plan: strArr,
+          },
+          required: ["summary"],
+        },
+      };
+    case "coder":
+      return {
+        name: "submit_changes",
+        description: "Submit a summary of the changes you made. Call this after finishing your edits.",
+        parameters: {
+          type: "object",
+          properties: {
+            summary: { type: "string" },
+            changed_files: strArr,
+          },
+          required: ["summary"],
+        },
+      };
+    case "reviewer":
+      return {
+        name: "submit_review",
+        description: "Submit your review verdict. Call this once per review, after inspecting the diff.",
+        parameters: {
+          type: "object",
+          properties: {
+            approved: { type: "boolean" },
+            comments: { type: "string" },
+            requested_changes: strArr,
+            risk: { type: "string", enum: ["low", "medium", "high"] },
+            risk_reason: { type: "string" },
+          },
+          required: ["approved"],
+        },
+      };
+    default:
+      return undefined;
+  }
 }
 
 /** Map a pipeline `[mcp.servers.*]` definition onto a Pi MCP server config entry. */
@@ -193,7 +252,21 @@ export const piSessionFactory: SessionFactory = async (req) => {
   });
   await resourceLoader.reload();
 
-  const customTools = req.coderCheck.length ? [runCheckToolDefinition(req.coderCheck, req.cwd, 120)] : [];
+  const captureSlot: { value: unknown } = { value: undefined };
+  const captureTools = req.captureTool ? [{
+    name: req.captureTool.name,
+    label: req.captureTool.name,
+    description: req.captureTool.description,
+    parameters: req.captureTool.parameters,
+    execute: async (_id: string, params: unknown) => {
+      captureSlot.value = params;
+      return { content: [{ type: "text", text: "Recorded. You may finish now." }], details: { captured: true } };
+    },
+  }] : [];
+  const customTools = [
+    ...captureTools,
+    ...(req.coderCheck.length ? [runCheckToolDefinition(req.coderCheck, req.cwd, 120)] : []),
+  ];
   const settingsManager = pi.SettingsManager.inMemory({ compaction: { enabled: true }, retry: { enabled: true, maxRetries: 2 } });
   if (mcpServers.length) {
     try { settingsManager.applyOverrides?.({ defaultTools: ["+codemode", "+tool_search"] }); }
@@ -212,7 +285,8 @@ export const piSessionFactory: SessionFactory = async (req) => {
     // alongside the role tools (verified live against Pi 1.12).
     tools: [
       ...req.tools,
-      ...(customTools.length ? ["run_check"] : []),
+      ...(req.coderCheck.length ? ["run_check"] : []),
+      ...(req.captureTool ? [req.captureTool.name] : []),
       ...(mcpServers.length ? ["codemode", "tool_search", "mcp__*"] : []),
     ],
     customTools,
@@ -235,11 +309,15 @@ export const piSessionFactory: SessionFactory = async (req) => {
   const sessionModel = (session as unknown as { model?: { provider?: string; id?: string } }).model;
   const modelLabel = sessionModel ? `${sessionModel.provider ?? ""}/${sessionModel.id ?? ""}`.replace(/^\//, "") : undefined;
   return {
-    prompt: (t: string) => session.prompt(t),
+    prompt: (t: string) => {
+      captureSlot.value = undefined;
+      return session.prompt(t);
+    },
     lastText: () => extractLastText(allMessages()),
     usage: () => extractUsage(allMessages()),
     dispose: () => session.dispose(),
     abort: () => { void session.abort(); },
     modelLabel: modelLabel || undefined,
+    capturedResult: () => captureSlot.value,
   };
 };

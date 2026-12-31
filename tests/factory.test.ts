@@ -419,6 +419,36 @@ ${ALL_FALSE}`;
     expect(existsSync(join(repo2, "hello.txt"))).toBe(true);
   }, 60000);
 
+  it("capture-tool outputs: planner/coder submit via capture instead of JSON text", async () => {
+    const repo = makeRepo();
+    const cfgPath = commitPipeline(repo, `
+[[steps]]
+name = "plan"
+uses = "agent.planner"
+phase = "plan"
+
+[[steps]]
+name = "implement"
+uses = "agent.coder"
+phase = "implement"
+
+[done_when]
+plan = true
+tests_passed = false
+approved = false
+committed = false
+`);
+    const { factory } = scriptedFactory(({ role }) => role === "planner"
+      ? { capture: { summary: "captured plan", kind: "feature", steps: ["s1"], files_to_touch: ["hello.txt"], verify_plan: [] }, text: "here is my plan (not json)" }
+      : { capture: { summary: "captured changes", changed_files: ["hello.txt"] }, writes: { "hello.txt": "hello\n" }, text: "done, see submit_changes" });
+    const result = await runTaskEntry("Add hello file", repo, { ...DEFAULT_RUN_CONFIG }, {
+      configPath: cfgPath, sessionFactory: factory,
+    });
+    expect(result.outcome).toBe("DONE");
+    expect(result.plan?.summary).toBe("captured plan");
+    expect(existsSync(join(repo, "hello.txt"))).toBe(true);
+  }, 60000);
+
   it("command step with verify=true counts as tests_passed for done_when", async () => {
     const repo = makeRepo();
     const cfgPath = commitPipeline(repo, `

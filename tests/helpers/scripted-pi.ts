@@ -30,6 +30,8 @@ export interface ScriptStep {
   deltas?: string[];
   /** Cumulative usage after this call (defaults to previous cumulative). */
   usage?: { input: number; output: number };
+  /** Arguments the model "submits" via the capture tool (submit_plan/submit_changes/submit_review). */
+  capture?: unknown;
   /** Await this promise before completing (simulates a blocked/slow call). */
   awaitUntil?: Promise<void>;
   /** Never resolve this prompt (simulates a hung model call). */
@@ -56,6 +58,7 @@ type ScriptFn = (ctx: ScriptContext) => ScriptStep | Promise<ScriptStep>;
 
 class ScriptedSession implements SessionLike {
   private text = "";
+  private capturedValue: unknown = undefined;
   private usageNow = { input: 0, output: 0 };
   private calls = 0;
   aborted = false;
@@ -97,10 +100,12 @@ class ScriptedSession implements SessionLike {
       message: { role: "assistant", content: [{ type: "text", text: step.text ?? "" }] },
     });
     this.text = step.text ?? "";
+    this.capturedValue = step.capture;
     if (step.usage) this.usageNow = step.usage;
     this.rec.completed.push(rec);
   }
   lastText(): string { return this.text; }
+  capturedResult(): unknown { return this.capturedValue; }
   usage(): { input: number; output: number } { return this.usageNow; }
   dispose(): void { this.disposed = true; }
   abort(): void { this.aborted = true; }
