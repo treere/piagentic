@@ -48,6 +48,31 @@ and `devswarm.toml` are still honoured. Precedence: `--config` >
 `.piagentic/pipeline.toml` > `.devswarm/pipeline.toml` >
 `.piagentic.toml` > `devswarm.toml` > named pipeline > built-in default.
 
+## Human gates: suspend & resume
+
+Any step can declare `gate = true` (or use a standalone
+`uses = "approval"` step), with optional `gate_prompt`,
+`gate_timeout`/`gate_on_timeout` and `gate_revise_from`. At a gate the
+run **suspends** instead of blocking: it checkpoint-commits the
+workspace on the task branch, releases the worker and the workspace
+lock, and other queued runs proceed. The motivating flow is consent
+before implementation: the model authors an OpenSpec proposal, the run
+suspends, and you approve, request revisions, or reject when you're
+ready.
+
+Answer from the dashboard gate card, `POST /runs/{id}/answer`
+(`{decision: "approve"|"revise"|"reject", text?}`; `/approve` remains as
+an alias), or the MCP `run_answer` tool. `approve` resumes at the gated
+step with your text in the coder brief; `revise` jumps back to the
+gate's revise-from step (default: first authoring step) with your text
+as feedback, re-validates, re-checkpoints and asks again, bounded by
+`max_iterations`; `reject` fails the run. Gate state persists across
+service restarts; timeouts are evaluated lazily against the persisted
+deadline when you answer. Known limitation: `commit_to_base` runs
+checkpoint onto your current branch and keep the workspace reserved
+while suspended — use branch/worktree mode for gated runs you want
+fully parallel.
+
 Known deviations from `../agentic` (see
 `openspec/changes/pi-embedded-factory-port/`): no heuristic no-model
 fallback (fails loudly), coder uses Pi native edit/write under a guard
