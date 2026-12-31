@@ -310,7 +310,7 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
         return sendJson(res, 200, projects);
       }
 
-      const projectMatch = path.match(/^\/projects\/([^/]+)(?:\/(config|memory(?:\/(.+))?))?$/);
+      const projectMatch = path.match(/^\/projects\/([^/]+)(?:\/(config))?$/);
       if (projectMatch && (path.startsWith("/projects/"))) {
         const pid = decodeURIComponent(projectMatch[1]);
         const p = projectPathForId(store, pid, opts.allowedRoots) ?? (existsSync(pid) ? pid : null);
@@ -366,23 +366,6 @@ export async function startService(opts: ServiceOptions): Promise<{ close(): Pro
             };
           } catch (e) { cfgInfo = { error: (e as Error).message, config: {}, files: [], warnings: [] }; }
           return sendJson(res, 200, cfgInfo);
-        }
-        if (path.includes("/memory")) {
-          if (req.method === "GET") {
-            const entries = store.listMemory(p).map((e) => ({
-              id: e.id, content: e.content,
-              tags: e.tags ? e.tags.split(",").filter(Boolean) : [],
-              created_at: e.ts, workspace: e.workspace, run_id: e.runId,
-            }));
-            return sendJson(res, 200, { entries });
-          }
-          const entryId = decodeURIComponent(projectMatch[3] ?? "");
-          if (req.method === "DELETE") {
-            const ok = entryId ? store.deleteMemory(entryId) : false;
-            if (entryId && !ok) return sendJson(res, 404, { error: "memory entry not found" });
-            if (!entryId) store.clearMemory(p);
-            return sendJson(res, 200, { ok: true });
-          }
         }
         return sendJson(res, 404, { error: "not found" });
       }

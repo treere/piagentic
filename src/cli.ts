@@ -320,15 +320,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }
       return 0;
     }
-    case "memory": {
-      const dir = resolve(get(args, "dir", "."));
-      const store = new RunStore(dbPath);
-      if (has(args, "clear-all")) { store.clearMemory(dir); console.log("memory cleared"); store.close(); return 0; }
-      const forget = get(args, "forget");
-      if (forget) { console.log(store.deleteMemory(forget) ? "deleted" : "not found"); store.close(); return 0; }
-      for (const e of store.listMemory(dir)) console.log(`${e.id} [${e.tags}] ${e.content}`);
-      store.close(); return 0;
-    }
     case "init": {
       const dir = resolve(get(args, "dir", "."));
       const devDir = join(dir, CONFIG_DIR);
@@ -388,7 +379,6 @@ Usage:
   piagentic prune --older-than 90d [--yes] [--db f]
   piagentic queue [--db f | --server URL] [--resume]
   piagentic config --dir ./repo [--raw]
-  piagentic memory --dir ./repo [--forget ID | --clear-all] [--db f]
   piagentic init [--dir ./repo] [--full]
   piagentic validate-config <file-or-dir>
   piagentic cleanup-branches --dir ./repo [--yes]

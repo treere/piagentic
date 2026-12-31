@@ -131,22 +131,12 @@ describe("service HTTP contracts", () => {
     expect(cfg.body.files.some((f: any) => f.path.includes("pipeline.toml") && f.content.includes("implement"))).toBe(true);
   }, 60000);
 
-  it("memory endpoints: list shape, delete entry, 404 on missing entry", async () => {
+  it("memory entry endpoints are gone (404)", async () => {
     const projects = await getJson("/projects");
     const proj = (projects.body as any[]).find((p) => p.path === repo);
-    const entry = svc.store.addMemory(repo, "uses tabs", ["style"], "run1");
-    const list = await getJson(`/projects/${proj.id}/memory`);
-    expect(list.status).toBe(200);
-    expect(list.body.entries).toHaveLength(1);
-    expect(list.body.entries[0].tags).toEqual(["style"]);
-    expect(list.body.entries[0].content).toBe("uses tabs");
-
-    const del = await fetch(`${base}/projects/${proj.id}/memory/${entry.id}`, { method: "DELETE" });
-    expect(del.status).toBe(200);
-    const gone = await getJson(`/projects/${proj.id}/memory`);
-    expect(gone.body.entries).toHaveLength(0);
-    const missing = await fetch(`${base}/projects/${proj.id}/memory/nope`, { method: "DELETE" });
-    expect(missing.status).toBe(404);
+    expect((await getJson(`/projects/${proj.id}/memory`)).status).toBe(404);
+    const del = await fetch(`${base}/projects/${proj.id}/memory/someid`, { method: "DELETE" });
+    expect(del.status).toBe(404);
   }, 60000);
 
   it("queue envelope, cancel of a queued run, and diff shape", async () => {

@@ -25,8 +25,6 @@ export interface RunRecord {
   resume?: ResumeState | null;
 }
 
-export interface MemoryEntry { id: string; workspace: string; content: string; tags: string; runId: string; ts: string }
-
 export class RunStore {
   private db: DatabaseSync;
   constructor(path: string) {
@@ -45,10 +43,6 @@ export class RunStore {
         ts TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id, id);
-      CREATE TABLE IF NOT EXISTS memory (
-        id TEXT PRIMARY KEY, workspace TEXT NOT NULL, content TEXT NOT NULL,
-        tags TEXT, run_id TEXT, ts TEXT NOT NULL
-      );
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
     `);
   }
@@ -142,23 +136,6 @@ export class RunStore {
     return out;
   }
 
-  addMemory(workspace: string, content: string, tags: string[], runId: string): MemoryEntry {
-    const e: MemoryEntry = {
-      id: Math.random().toString(16).slice(2, 10), workspace,
-      content: redactSecrets(content), tags: tags.join(","), runId, ts: new Date().toISOString(),
-    };
-    this.db.prepare("INSERT INTO memory(id, workspace, content, tags, run_id, ts) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(e.id, e.workspace, e.content, e.tags, e.runId, e.ts);
-    return e;
-  }
-  listMemory(workspace: string): MemoryEntry[] {
-    return this.db.prepare("SELECT * FROM memory WHERE workspace = ? ORDER BY ts DESC").all(workspace) as unknown as MemoryEntry[];
-  }
-  deleteMemory(id: string): boolean {
-    const r = this.db.prepare("DELETE FROM memory WHERE id = ?").run(id);
-    return Number(r.changes) > 0;
-  }
-  clearMemory(workspace: string): void { this.db.prepare("DELETE FROM memory WHERE workspace = ?").run(workspace); }
 
   setQueuePaused(workspace: string, paused: boolean): void {
     this.db.prepare("INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
