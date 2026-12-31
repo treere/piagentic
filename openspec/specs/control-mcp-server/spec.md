@@ -39,13 +39,6 @@ The system SHALL run as an MCP server over stdio when launched without transport
 - **WHEN** an MCP client starts the server command with allowed roots
 - **THEN** tools become available without any separately running HTTP service
 
-### Requirement: Inspect project memory over MCP
-The MCP control server SHALL provide a `memory_list` tool returning a workspace's memory entries (newest first, bounded), erroring for unknown projects. It SHALL NOT expose other workspaces' entries.
-
-#### Scenario: Client reads memory
-- **WHEN** an MCP client lists memory for a known project
-- **THEN** it receives that project's entries only
-
 ### Requirement: MCP queue listing and queued cancel
 The MCP server SHALL provide `queue_list`, and run cancellation SHALL handle queued runs (removal) distinctly from running ones.
 
@@ -59,11 +52,4 @@ The MCP server SHALL provide `queue_update` (partial parameter edit, queued-only
 #### Scenario: MCP client reprioritizes
 - **WHEN** a client promotes a queued run
 - **THEN** that run is next for its workspace while other workspaces are unaffected
-
-### Requirement: Delete memory entries over MCP
-The `memory_delete` tool SHALL delete one entry scoped to the resolved project/workspace, erroring on unknown project or entry.
-
-#### Scenario: MCP client prunes a bad memory
-- **WHEN** a client deletes an entry by id for the right project
-- **THEN** later memory_list calls no longer include it
 

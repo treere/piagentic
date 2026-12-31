@@ -185,17 +185,6 @@ The service SHALL provide `PATCH /runs/{id}` accepting mutable submit fields for
 - **WHEN** a client patches a queued run's task text
 - **THEN** the queued execution uses the new text when it starts
 
-### Requirement: Project memory endpoints
-The service SHALL expose `GET /projects/{id}/memory` (entries newest-first, bounded) and `DELETE /projects/{id}/memory/{entry_id}` (workspace-scoped), both token-gated like other project routes, 404 for unknown project or entry.
-
-#### Scenario: Operator inspects memory
-- **WHEN** a client fetches a project's memory
-- **THEN** it receives that workspace's entries only
-
-#### Scenario: Delete is scoped
-- **WHEN** a client deletes an entry id belonging to another workspace via this project's route
-- **THEN** the response is 404 and the other entry remains
-
 ### Requirement: Current step in run summaries and detail fallbacks
 Run summaries SHALL include `current_step` for executing runs (null otherwise), and run detail SHALL include the stored submit options (task_kind, model, skip_approvals).
 
