@@ -15,7 +15,7 @@ import {
 } from "./service.js";
 import { computeStats, RunStore } from "./store.js";
 
-export async function createMcpControlServer(opts: {
+async function createMcpControlServer(opts: {
   storePath: string;
   allowedRoots: string[];
   sessionFactory?: import("./agent-session.js").SessionFactory;

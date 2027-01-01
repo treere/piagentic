@@ -4,7 +4,7 @@
 TBD - created by archiving change human-approval-gates. Update Purpose after archive.
 ## Requirements
 ### Requirement: Steps can require human approval before executing
-A pipeline step marked `gate = true` SHALL suspend the run before that step executes until a human answers approve or reject; the existing `uses = "approval"` step SHALL behave as a gate-only step. Suspending SHALL persist the gate and resume state, checkpoint-commit the workspace, release the worker and (except for `commit_to_base` runs) the workspace lock, and mark the run `SUSPENDED`/`AWAITING_HUMAN`; other queued runs SHALL proceed meanwhile. No step SHALL be gated unless configured.
+A pipeline step marked `gate = true` SHALL suspend the run before that step executes until a human answers approve or reject. Suspending SHALL persist the gate and resume state, checkpoint-commit the workspace, release the worker and the workspace lock, and mark the run `SUSPENDED`/`AWAITING_HUMAN`; other queued runs SHALL proceed meanwhile. No step SHALL be gated unless configured.
 
 #### Scenario: Plan approval before coding
 - **WHEN** a gated coder step is reached and the human approves

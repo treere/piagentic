@@ -35,7 +35,7 @@ export interface AgentDef {
 }
 export interface StepDef {
   name: string;
-  uses: string; // "command" | "agent.<name>" | "fail" | "approval"
+  uses: string; // "command" | "agent.<name>" | "fail"
   argv: string[];
   onFail: "abort" | "retry_step";
   retryFrom: string;

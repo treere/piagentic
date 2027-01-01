@@ -583,7 +583,7 @@ export async function startService(opts: ServiceOptions): Promise<{
                   uses: s.uses,
                   argv: s.argv,
                   verify: s.verify,
-                  gate: s.uses === "approval",
+                  gate: s.gate,
                   when: s.when || undefined,
                 })),
                 done_when: {

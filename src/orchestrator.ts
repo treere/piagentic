@@ -1222,10 +1222,6 @@ export async function runTask(
           outputTail: tail(output, 2000),
         };
       }
-      if (step.uses === "approval") {
-        // Gate-only step: the answer was already obtained by the loop gate check.
-        return { ok: true, error: "", outputTail: "" };
-      }
       if (step.uses.startsWith("agent.")) {
         const agent = getAgent(step.uses.slice("agent.".length));
         if (agent.role === "tester") {
@@ -1344,7 +1340,7 @@ export async function runTask(
       // already answered (its answer brought us here): skip asking once.
       const skipGateOnce = resumeGateIndex === idx;
       if (skipGateOnce) resumeGateIndex = -1;
-      if ((step.gate || step.uses === "approval") && !skipGateOnce) {
+      if (step.gate && !skipGateOnce) {
         const g = await askGate(step, idx, "approval", phase);
         if (g.type === "suspend")
           return await suspendRun(step, idx, "approval", phase, stallStreak);

@@ -538,11 +538,13 @@ committed = true
     expect(worktrees).toHaveLength(1);
   }, 60000);
 
-  it("approval step: reject fails naming the step, approve proceeds", async () => {
+  it("gate on a step: reject fails naming the step, approve proceeds", async () => {
     const pipeline = `
 [[steps]]
 name = "consent"
-uses = "approval"
+uses = "command"
+argv = ["true"]
+gate = true
 
 [[steps]]
 name = "implement"

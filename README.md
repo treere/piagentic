@@ -73,8 +73,7 @@ stored once under `result.suspension` together with its `GateState`).
 
 ## Human gates: suspend & resume
 
-Any step can declare `gate = true` (or use a standalone
-`uses = "approval"` step), with optional `gate_prompt`,
+Any step can declare `gate = true`, with optional `gate_prompt`,
 `gate_timeout`/`gate_on_timeout` and `gate_revise_from`. At a gate the
 run **suspends** instead of blocking: it checkpoint-commits the
 workspace on the task branch, releases the worker and the workspace
