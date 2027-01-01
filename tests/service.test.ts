@@ -277,4 +277,40 @@ describe("service HTTP contracts", () => {
       await svc2.close();
     }
   }, 60000);
+
+  it("stats endpoint aggregates runs and scopes by workspace", async () => {
+    const all = await getJson("/stats");
+    expect(all.status).toBe(200);
+    expect(all.body.total).toBeGreaterThanOrEqual(1);
+    expect(all.body.done).toBeGreaterThanOrEqual(1);
+    const scoped = await getJson(
+      `/stats?workspace=${encodeURIComponent(repo)}`,
+    );
+    expect(scoped.status).toBe(200);
+    expect(scoped.body.total).toBeGreaterThanOrEqual(1);
+    expect(scoped.body.tokens.input).toBeGreaterThanOrEqual(1);
+  }, 60000);
+
+  it("prune previews by dry-run and deletes only terminal runs", async () => {
+    const dry = await fetch(`${base}/prune`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ older_than_days: 0, dry_run: true }),
+    });
+    const dryBody = (await dry.json()) as { count: number; deleted: boolean };
+    expect(dry.status).toBe(200);
+    expect(dryBody.count).toBeGreaterThanOrEqual(1);
+    expect(dryBody.deleted).toBe(false);
+    const gone = await fetch(`${base}/prune`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ older_than_days: 0, dry_run: false }),
+    });
+    const goneBody = (await gone.json()) as { count: number; deleted: boolean };
+    expect(gone.status).toBe(200);
+    expect(goneBody.count).toBeGreaterThanOrEqual(1);
+    expect(goneBody.deleted).toBe(true);
+    const stats = await getJson("/stats");
+    expect(stats.body.total).toBe(0);
+  }, 60000);
 });

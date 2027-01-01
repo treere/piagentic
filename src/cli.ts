@@ -9,7 +9,6 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { runTaskEntry } from "./api.js";
 import {
   CONFIG_DIR,
   CONFIG_FILE,
@@ -21,12 +20,7 @@ import {
 } from "./config.js";
 import * as git from "./git.js";
 import { DEFAULT_RUN_CONFIG, type RunConfig } from "./models.js";
-import {
-  computeStats,
-  type RunRecord,
-  RunStore,
-  summarizeRun,
-} from "./store.js";
+
 import { slugify } from "./util.js";
 
 interface Args {
@@ -57,6 +51,7 @@ function parseArgs(argv: string[]): Args {
       "yes",
       "raw",
       "full",
+      "patch",
     ].includes(k);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -82,14 +77,21 @@ async function fetchJson(
   url: string,
   init?: RequestInit,
 ): Promise<{ status: number; body: unknown }> {
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      "content-type": "application/json",
-      ...tokenHeaders(),
-      ...(init?.headers as Record<string, string> | undefined),
-    },
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...init,
+      headers: {
+        "content-type": "application/json",
+        ...tokenHeaders(),
+        ...(init?.headers as Record<string, string> | undefined),
+      },
+    });
+  } catch {
+    throw new Error(
+      `piagentic daemon not reachable at ${new URL(url).origin} — start it with: piagentic serve`,
+    );
+  }
   const text = await res.text();
   try {
     return { status: res.status, body: JSON.parse(text) };
@@ -98,52 +100,74 @@ async function fetchJson(
   }
 }
 
-function cliSummary(r: RunRecord) {
-  const base = summarizeRun(r);
-  return {
-    ...base,
-    branch: base.integration.branch,
-    commit: base.integration.commit,
-    pr_url: base.integration.prUrl,
-  };
+/** Daemon run payload (summarizeRun + enrichment) as the CLI consumes it. */
+interface RunPayload {
+  run_id: string;
+  outcome?: string;
+  status?: string;
+  task?: string;
+  workspace_dir?: string;
+  iterations?: number;
+  tokens_used?: number;
+  started_at?: string;
+  finished_at?: string;
+  integration?: { branch?: string; commit?: string; prUrl?: string };
+  plan?: { summary: string; steps: string[] } | null;
+  test_report?: {
+    passed: boolean;
+    command: string;
+    exitCode: number;
+    outputTail: string;
+  } | null;
+  review?: { approved: boolean; risk: string; comments: string } | null;
+  error?: string | null;
+  warnings?: string[];
+  events?: { ts: string; kind: string; step?: string; message?: string }[];
+  awaiting_approval?: {
+    step: string;
+    prompt?: string | null;
+    asked_at?: string;
+    [k: string]: unknown;
+  } | null;
 }
 
-function exportMarkdown(rec: RunRecord, stepHistory: string[]): string {
-  const r = rec.result;
+function exportMarkdown(body: RunPayload, stepHistory: string[]): string {
   const lines = [
-    `# Run ${r.runId} — ${r.outcome}`,
+    `# Run ${body.run_id} — ${body.outcome}`,
     ``,
-    `- Task: ${r.task}`,
-    `- Workspace: ${r.workspaceDir}`,
+    `- Task: ${body.task}`,
+    `- Workspace: ${body.workspace_dir}`,
     `- Steps: ${stepHistory.join(" → ") || "-"}`,
-    `- Iterations: ${r.iterations}`,
-    `- Tokens: ${r.tokensUsed}`,
-    `- Started: ${r.startedAt}`,
-    `- Finished: ${r.finishedAt}`,
-    `- Branch: ${r.integration.branch}`,
-    `- Commit: ${r.integration.commit}`,
-    `- PR: ${r.integration.prUrl || "-"}`,
+    `- Iterations: ${body.iterations}`,
+    `- Tokens: ${body.tokens_used}`,
+    `- Started: ${body.started_at}`,
+    `- Finished: ${body.finished_at}`,
+    `- Branch: ${body.integration?.branch}`,
+    `- Commit: ${body.integration?.commit}`,
+    `- PR: ${body.integration?.prUrl || "-"}`,
     ``,
     `## Plan`,
-    r.plan
-      ? `${r.plan.summary}\n\n${r.plan.steps.map((s) => `- ${s}`).join("\n")}`
+    body.plan
+      ? `${body.plan.summary}\n\n${body.plan.steps.map((s) => `- ${s}`).join("\n")}`
       : "(none)",
     ``,
     `## Tests`,
-    r.testReport
-      ? `passed=${r.testReport.passed} command=${r.testReport.command} exit=${r.testReport.exitCode}\n\n\`\`\`\n${r.testReport.outputTail}\n\`\`\``
+    body.test_report
+      ? `passed=${body.test_report.passed} command=${body.test_report.command} exit=${body.test_report.exitCode}\n\n\`\`\`\n${body.test_report.outputTail}\n\`\`\``
       : "(none)",
     ``,
     `## Review`,
-    r.review
-      ? `approved=${r.review.approved} risk=${r.review.risk}\n\n${r.review.comments}`
+    body.review
+      ? `approved=${body.review.approved} risk=${body.review.risk}\n\n${body.review.comments}`
       : "(none)",
     ``,
     `## Error`,
-    r.error || "(none)",
+    body.error || "(none)",
     ``,
     `## Warnings`,
-    r.warnings.length ? r.warnings.map((w) => `- ${w}`).join("\n") : "(none)",
+    body.warnings?.length
+      ? body.warnings.map((w) => `- ${w}`).join("\n")
+      : "(none)",
   ];
   return lines.join("\n");
 }
@@ -189,32 +213,101 @@ approved = true
 committed = true
 `;
 
-async function stdinGate(
-  req: import("./orchestrator.js").GateRequest,
-): Promise<import("./orchestrator.js").GateAnswer> {
+type AskFn = (q: string) => Promise<string | null>;
+type GateDecision = "approve" | "revise" | "reject";
+
+/**
+ * Line-buffered stdin ask: lines arriving before the prompt (piped input)
+ * are queued, and EOF resolves null instead of hanging.
+ */
+function makeAsk(): { ask: AskFn; close: () => void } {
   const rl = createInterface({ input: process.stdin, output: process.stderr });
-  const ask = (q: string): Promise<string> =>
-    new Promise((res) => rl.question(q, res));
-  const head = req.prompt
-    ? `Human gate at step '${req.step}': ${req.prompt}\n`
-    : `Approval required for step '${req.step}'.\n`;
-  const raw = (await ask(`${head}Approve, revise, or reject? [approve] `))
-    .trim()
-    .toLowerCase();
-  const decision = raw.startsWith("rev")
-    ? ("revise" as const)
-    : raw.startsWith("rej")
-      ? ("reject" as const)
-      : ("approve" as const);
+  const lines: string[] = [];
+  const waiters: ((v: string | null) => void)[] = [];
+  let closed = false;
+  rl.on("line", (line) => {
+    const w = waiters.shift();
+    if (w) w(line);
+    else lines.push(line);
+  });
+  rl.on("close", () => {
+    closed = true;
+    while (waiters.length) waiters.shift()?.(null);
+  });
+  const ask: AskFn = (q) => {
+    process.stderr.write(q);
+    if (lines.length) return Promise.resolve(lines.shift() as string);
+    if (closed) return Promise.resolve(null);
+    return new Promise<string | null>((res) => waiters.push(res));
+  };
+  return { ask, close: () => rl.close() };
+}
+
+function normalizeDecision(raw: string): GateDecision {
+  const s = raw.trim().toLowerCase();
+  return s.startsWith("rev")
+    ? "revise"
+    : s.startsWith("rej")
+      ? "reject"
+      : "approve";
+}
+
+/** Prompt approve/revise/reject (+feedback) for a pending gate. EOF rejects. */
+async function promptGateAnswer(
+  ask: AskFn,
+  gate: { step: string; prompt?: string | null },
+): Promise<{ decision: GateDecision; text?: string }> {
+  const head = gate.prompt
+    ? `Human gate at step '${gate.step}': ${gate.prompt}\n`
+    : `Approval required for step '${gate.step}'.\n`;
+  const raw = await ask(`${head}Approve, revise, or reject? [approve] `);
+  if (raw === null) return { decision: "reject", text: "stdin closed" };
+  const decision = normalizeDecision(raw);
   let text: string | undefined;
-  if (decision === "revise" || req.prompt) {
-    text =
-      (
-        await ask("Feedback for the model (optional, blank to skip): ")
-      ).trim() || undefined;
+  if (decision === "revise" || gate.prompt) {
+    const fb = await ask("Feedback for the model (optional, blank to skip): ");
+    text = fb?.trim() || undefined;
   }
-  rl.close();
   return { decision, text };
+}
+
+/** Stream a run's SSE events; onData receives (raw data line, parsed event). */
+async function streamEvents(
+  base: string,
+  id: string,
+  signal: AbortSignal,
+  onData: (raw: string, parsed: unknown) => void,
+): Promise<void> {
+  const res = await fetch(`${base}/runs/${id}/events`, {
+    headers: tokenHeaders(),
+    signal,
+  });
+  if (!res.ok || !res.body) throw new Error(`watch failed: ${res.status}`);
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i = buf.indexOf("\n\n");
+    while (i >= 0) {
+      const chunk = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      const line = chunk.split("\n").find((l) => l.startsWith("data:"));
+      if (line) {
+        const raw = line.slice(5).trim();
+        let parsed: unknown = null;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          /* keep raw only */
+        }
+        onData(raw, parsed);
+      }
+      i = buf.indexOf("\n\n");
+    }
+  }
 }
 
 function baseConfig(args: Args): RunConfig {
@@ -246,6 +339,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const cmd = args._[0] ?? "help";
   const dbPath = get(args, "db", ".piagentic.db");
   const server = get(args, "server");
+  const daemonBase = () => server || "http://127.0.0.1:8765";
 
   switch (cmd) {
     case "run": {
@@ -255,38 +349,80 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         console.error("--task is required");
         return 2;
       }
-      const { piSessionFactory } = await import("./agent-session.js");
-      const result = await runTaskEntry(task, dir, baseConfig(args), {
-        configPath: get(args, "config") || null,
-        storePath: get(args, "store-dir", ".piagentic_runs")
-          ? join(get(args, "store-dir", ".piagentic_runs"), "runs.db")
-          : dbPath,
-        sessionFactory: piSessionFactory,
-        humanGate: stdinGate,
-        onEvent: (e) => {
-          if (e.kind === "step_started")
-            console.error(`[${result0(e)}] ${e.step}`);
-        },
+      const base = daemonBase();
+      const { status, body: resp } = await fetchJson(`${base}/runs`, {
+        method: "POST",
+        body: JSON.stringify({ task, dir, config: baseConfig(args) }),
       });
-      function result0(e: { step?: string }) {
-        return e.step ?? "…";
+      if (status !== 202) {
+        console.error(JSON.stringify(resp));
+        return 1;
       }
+      const runId = (resp as { run_id: string }).run_id;
+      const ac = new AbortController();
+      const { ask, close } = makeAsk();
+      const sse = streamEvents(base, runId, ac.signal, (_raw, ev) => {
+        const e = ev as { kind?: string; step?: string } | null;
+        if (
+          e &&
+          (e.kind === "step_started" ||
+            e.kind === "step_finished" ||
+            e.kind === "step_failed")
+        )
+          console.error(`[${e.step ?? ""}] ${e.kind}`);
+      }).catch(() => {});
+      let promptedKey = "";
+      let final: RunPayload | null = null;
+      try {
+        for (;;) {
+          await new Promise((r) => setTimeout(r, 400));
+          const { body } = await fetchJson(`${base}/runs/${runId}`);
+          final = body as RunPayload;
+          const gate = final.awaiting_approval;
+          if (gate) {
+            const key = `${gate.step}:${gate.asked_at ?? ""}`;
+            if (key !== promptedKey) {
+              promptedKey = key;
+              const ans = await promptGateAnswer(ask, gate);
+              await fetchJson(`${base}/runs/${runId}/answer`, {
+                method: "POST",
+                body: JSON.stringify({
+                  decision: ans.decision,
+                  text: ans.text,
+                }),
+              });
+            }
+          }
+          if (
+            final.status &&
+            ["DONE", "FAILED", "CANCELLED", "INTERRUPTED"].includes(
+              final.status,
+            )
+          )
+            break;
+        }
+      } finally {
+        ac.abort();
+        close();
+        void sse;
+      }
+      const f = final as RunPayload;
       console.log(
         JSON.stringify(
           {
-            run_id: result.runId,
-            outcome: result.outcome,
-            branch: result.integration.branch,
-            commit: result.integration.commit,
-            pr_url: result.integration.prUrl,
-            error: result.error,
-            warnings: result.warnings,
+            run_id: f.run_id,
+            outcome: f.outcome,
+            branch: f.integration?.branch,
+            commit: f.integration?.commit,
+            pr_url: f.integration?.prUrl,
+            error: f.error,
+            warnings: f.warnings,
           },
           null,
           2,
         ),
       );
-      return result.outcome === "DONE" ? 0 : 1;
+      return f.status === "DONE" ? 0 : 1;
     }
     case "serve": {
       const { startService } = await import("./service.js");
@@ -332,75 +468,70 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         worktree: has(args, "worktree"),
         base_branch: get(args, "base-branch") || undefined,
       };
-      const { status, body: resp } = await fetchJson(
-        `${server || "http://127.0.0.1:8765"}/runs`,
-        { method: "POST", body: JSON.stringify(body) },
-      );
+      const { status, body: resp } = await fetchJson(`${daemonBase()}/runs`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
       console.log(JSON.stringify(resp));
       return status === 202 ? 0 : 1;
     }
     case "watch": {
       const id = args._[1];
-      const base = server || "http://127.0.0.1:8765";
-      const res = await fetch(`${base}/runs/${id}/events`, {
-        headers: tokenHeaders(),
-      });
-      if (!res.ok || !res.body) {
-        console.error(`watch failed: ${res.status}`);
-        return 1;
-      }
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let buf = "";
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let i = buf.indexOf("\n\n");
-        while (i >= 0) {
-          const chunk = buf.slice(0, i);
-          buf = buf.slice(i + 2);
-          const line = chunk.split("\n").find((l) => l.startsWith("data:"));
-          if (line) console.log(line.slice(5).trim());
-          i = buf.indexOf("\n\n");
-        }
-      }
+      await streamEvents(
+        daemonBase(),
+        id,
+        new AbortController().signal,
+        (raw) => console.log(raw),
+      );
       return 0;
     }
     case "status": {
       const id = args._[1];
-      if (server) {
-        const { body } = await fetchJson(`${server}/runs/${id}`);
-        console.log(JSON.stringify(body, null, 2));
-        return 0;
-      }
-      const store = new RunStore(dbPath);
-      const rec = id ? store.getRun(id) : store.listRuns(undefined, 1)[0];
-      store.close();
-      if (!rec) {
-        console.error("run not found");
-        return 1;
-      }
-      console.log(JSON.stringify(cliSummary(rec), null, 2));
-      return 0;
-    }
-    case "history": {
-      const store = new RunStore(dbPath);
-      const id = args._[1];
       if (id) {
-        const rec = store.getRun(id);
-        if (!rec) {
-          store.close();
+        const { status, body } = await fetchJson(`${daemonBase()}/runs/${id}`);
+        if (status === 404) {
           console.error("run not found");
           return 1;
         }
-        console.log(JSON.stringify(cliSummary(rec), null, 2));
+        console.log(JSON.stringify(body, null, 2));
+        return 0;
+      }
+      const { body } = await fetchJson(`${daemonBase()}/runs`);
+      const rows = body as RunPayload[];
+      if (!Array.isArray(rows) || rows.length === 0) {
+        console.error("no runs");
+        return 1;
+      }
+      console.log(JSON.stringify(rows[0], null, 2));
+      return 0;
+    }
+    case "history": {
+      const id = args._[1];
+      if (id) {
+        const { status, body } = await fetchJson(`${daemonBase()}/runs/${id}`);
+        if (status === 404) {
+          console.error("run not found");
+          return 1;
+        }
+        const payload = body as RunPayload;
+        const { events, ...summary } = payload;
+        console.log(
+          JSON.stringify(
+            {
+              ...summary,
+              branch: payload.integration?.branch,
+              commit: payload.integration?.commit,
+              pr_url: payload.integration?.prUrl,
+            },
+            null,
+            2,
+          ),
+        );
         console.log("\n--- events ---");
-        for (const { event } of store.listEvents(id, 0, 1000))
+        for (const ev of events ?? [])
           console.log(
-            `[${event.ts}] ${event.kind} ${event.step ?? ""} ${event.message ?? ""}`,
+            `[${ev.ts}] ${ev.kind} ${ev.step ?? ""} ${ev.message ?? ""}`,
           );
-        store.close();
         return 0;
       }
       const outcome = get(args, "outcome");
@@ -412,99 +543,187 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         sinceMs =
           Date.now() -
           parseInt(m[1], 10) * (m[2] === "d" ? 86400_000 : 3600_000);
-      const rows = store
-        .listRuns(ws ? resolve(ws) : undefined, 1000)
-        .filter(
-          (r) =>
-            (!outcome || r.result.outcome === outcome) &&
-            (!sinceMs || Date.parse(r.result.startedAt) >= sinceMs),
-        );
+      const qs = ws ? `?workspace=${encodeURIComponent(resolve(ws))}` : "";
+      const { body } = await fetchJson(`${daemonBase()}/runs${qs}`);
+      const rows = (body as RunPayload[]).filter(
+        (r) =>
+          (!outcome || r.outcome === outcome) &&
+          (!sinceMs || Date.parse(r.started_at ?? "") >= sinceMs),
+      );
       for (const r of rows)
         console.log(
-          `${r.result.runId} ${r.result.outcome} ${slugify(r.result.task).slice(0, 40)} ${r.result.startedAt}`,
+          `${r.run_id} ${r.outcome} ${slugify(r.task ?? "").slice(0, 40)} ${r.started_at}`,
         );
-      store.close();
       return 0;
     }
     case "export": {
       const id = args._[1];
-      const store = new RunStore(dbPath);
-      const rec = store.getRun(id);
-      const stepHistory = id
-        ? store
-            .listEvents(id, 0, 10000)
-            .filter((x) => x.event.kind === "step_started")
-            .map((x) => x.event.step ?? "")
-            .filter(Boolean)
-        : [];
-      store.close();
-      if (!rec) {
+      const { status, body } = await fetchJson(`${daemonBase()}/runs/${id}`);
+      if (status === 404) {
         console.error("run not found");
         return 1;
       }
-      const md = exportMarkdown(rec, stepHistory);
+      const payload = body as RunPayload;
       const out = get(args, "out");
+      if (get(args, "format") === "json") {
+        const text = JSON.stringify(payload, null, 2);
+        if (out) writeFileSync(out, text);
+        else console.log(text);
+        return 0;
+      }
+      const stepHistory = (payload.events ?? [])
+        .filter((x) => x.kind === "step_started")
+        .map((x) => x.step ?? "")
+        .filter(Boolean);
+      const md = exportMarkdown(payload, stepHistory);
       if (out) writeFileSync(out, md);
       else console.log(md);
       return 0;
     }
     case "stats": {
-      const store = new RunStore(dbPath);
       const ws = get(args, "workspace");
-      const s = computeStats(store, ws ? resolve(ws) : undefined);
-      store.close();
-      console.log(JSON.stringify(s, null, 2));
+      const qs = ws ? `?workspace=${encodeURIComponent(resolve(ws))}` : "";
+      const { status, body } = await fetchJson(`${daemonBase()}/stats${qs}`);
+      if (status !== 200) {
+        console.error(JSON.stringify(body));
+        return 1;
+      }
+      console.log(JSON.stringify(body, null, 2));
       return 0;
     }
     case "prune": {
       const older = get(args, "older-than", "90d");
       const m = older.match(/^(\d+)d$/);
       const days = m ? parseInt(m[1], 10) : 90;
-      const store = new RunStore(dbPath);
-      let n: number;
-      if (has(args, "yes")) {
-        n = store.prune(days);
-      } else {
-        const cutoff = new Date(Date.now() - days * 86400_000).toISOString();
-        n = store
-          .listRuns(undefined, 100000)
-          .filter(
-            (r) =>
-              r.result.startedAt < cutoff &&
-              !["queued", "running"].includes(r.status),
-          ).length;
+      const { status, body } = await fetchJson(`${daemonBase()}/prune`, {
+        method: "POST",
+        body: JSON.stringify({
+          older_than_days: days,
+          dry_run: !has(args, "yes"),
+        }),
+      });
+      if (status !== 200) {
+        console.error(JSON.stringify(body));
+        return 1;
       }
-      store.close();
+      const { count, deleted } = body as { count: number; deleted: boolean };
       console.log(
-        `${n} run(s) ${has(args, "yes") ? "deleted" : "would be deleted (pass --yes)"}`,
+        `${count} run(s) ${deleted ? "deleted" : "would be deleted (pass --yes)"}`,
       );
       return 0;
     }
     case "queue": {
-      if (server) {
-        if (has(args, "resume")) {
-          const { status } = await fetchJson(`${server}/queue/resume`, {
-            method: "POST",
-            body: JSON.stringify({
-              workspace: resolve(get(args, "workspace", ".")),
-            }),
-          });
-          console.log(`resume: ${status}`);
-          return status === 200 ? 0 : 1;
-        }
-        const { body } = await fetchJson(`${server}/queue`);
-        console.log(JSON.stringify(body, null, 2));
-        return 0;
+      if (args._[1] === "promote" && args._[2]) {
+        const { status, body } = await fetchJson(
+          `${daemonBase()}/runs/${args._[2]}/promote`,
+          { method: "POST" },
+        );
+        console.log(JSON.stringify(body));
+        return status === 200 ? 0 : 1;
       }
-      const store = new RunStore(dbPath);
-      const rows = [
-        ...store.listByStatus("queued"),
-        ...store.listByStatus("running"),
-      ];
-      for (const r of rows)
-        console.log(`${r.result.runId} ${r.status} ${r.result.task}`);
-      store.close();
+      if (has(args, "resume")) {
+        const { status } = await fetchJson(`${daemonBase()}/queue/resume`, {
+          method: "POST",
+          body: JSON.stringify({
+            workspace: resolve(get(args, "workspace", ".")),
+          }),
+        });
+        console.log(`resume: ${status}`);
+        return status === 200 ? 0 : 1;
+      }
+      const { status, body } = await fetchJson(`${daemonBase()}/queue`);
+      if (status !== 200) {
+        console.error(JSON.stringify(body));
+        return 1;
+      }
+      console.log(JSON.stringify(body, null, 2));
       return 0;
+    }
+    case "cancel": {
+      const id = args._[1];
+      if (!id) {
+        console.error("usage: cancel <run-id>");
+        return 2;
+      }
+      const { status, body } = await fetchJson(`${daemonBase()}/runs/${id}`, {
+        method: "DELETE",
+      });
+      console.log(JSON.stringify(body));
+      return status < 300 ? 0 : 1;
+    }
+    case "retry": {
+      const id = args._[1];
+      if (!id) {
+        console.error("usage: retry <run-id>");
+        return 2;
+      }
+      const { status, body } = await fetchJson(
+        `${daemonBase()}/runs/${id}/retry`,
+        { method: "POST" },
+      );
+      console.log(JSON.stringify(body));
+      return status === 202 ? 0 : 1;
+    }
+    case "diff": {
+      const id = args._[1];
+      if (!id) {
+        console.error("usage: diff <run-id>");
+        return 2;
+      }
+      const { status, body } = await fetchJson(
+        `${daemonBase()}/runs/${id}/diff`,
+      );
+      if (status === 404) {
+        console.error("run not found");
+        return 1;
+      }
+      if (status !== 200) {
+        console.error(JSON.stringify(body));
+        return 1;
+      }
+      if (has(args, "patch"))
+        console.log((body as { diff?: string }).diff ?? "");
+      else console.log(JSON.stringify(body, null, 2));
+      return 0;
+    }
+    case "answer": {
+      const id = args._[1];
+      if (!id) {
+        console.error(
+          "usage: answer <run-id> [--decision approve|revise|reject] [--feedback text]",
+        );
+        return 2;
+      }
+      const { status, body } = await fetchJson(`${daemonBase()}/runs/${id}`);
+      if (status === 404) {
+        console.error("run not found");
+        return 1;
+      }
+      const gate = (body as RunPayload).awaiting_approval;
+      if (!gate) {
+        console.error("run is not waiting at a gate");
+        return 1;
+      }
+      let decision = normalizeDecision(
+        get(args, "decision") || get(args, "answer"),
+      );
+      let feedback = get(args, "feedback") || get(args, "text") || undefined;
+      if (!get(args, "decision") && !get(args, "answer")) {
+        const { ask, close } = makeAsk();
+        const ans = await promptGateAnswer(ask, gate);
+        close();
+        decision = ans.decision;
+        feedback = ans.text;
+      }
+      const { status: aStatus, body: aBody } = await fetchJson(
+        `${daemonBase()}/runs/${id}/answer`,
+        {
+          method: "POST",
+          body: JSON.stringify({ decision, text: feedback }),
+        },
+      );
+      console.log(JSON.stringify(aBody));
+      return aStatus === 200 ? 0 : 1;
     }
     case "config": {
       const dir = resolve(get(args, "dir", "."));
@@ -610,40 +829,43 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
     case "mcp": {
       const { main: mcpMain } = await import("./mcp-server.js");
-      const mcpArgv = ["--db", dbPath];
+      const mcpArgv: string[] = [];
+      if (server) mcpArgv.push("--server", server);
       for (let i = 0; i < argv.length; i++) {
         const flag = argv[i];
-        if (
-          flag === "--allowed-root" ||
-          flag === "--transport" ||
-          flag === "--host" ||
-          flag === "--port"
-        ) {
+        if (flag === "--transport" || flag === "--host" || flag === "--port") {
           mcpArgv.push(flag, argv[i + 1]);
         }
       }
       await mcpMain(mcpArgv);
+      // mcpMain resolved as soon as the transport connected; park here
+      // (returning would let main()'s process.exit kill the server).
+      await new Promise(() => {});
       return 0;
     }
     default:
       console.log(`piagentic — automatic software factory (Pi embedded)
 
-Usage:
-  piagentic run --task "..." --dir /path/to/repo [--config f.toml] [--model provider/id] [--push] [--open-pr] [--worktree]
+Usage (run-related commands talk to the daemon; start it with \`piagentic serve\`):
+  piagentic run --task "..." --dir /path/to/repo [--config f.toml] [--model provider/id] [--push] [--open-pr] [--worktree] [--server URL]
   piagentic serve [--port 8765] [--host 127.0.0.1] [--db .piagentic.db] [--workers N] [--allowed-root DIR]...
   piagentic submit --task "..." --dir ./repo [--server URL]
   piagentic watch <run-id> [--server URL]
-  piagentic status <run-id> [--db f] [--server URL]
-  piagentic history [--outcome DONE] [--workspace path] [--since 7d] [--db f]
-  piagentic export <run-id> [--format markdown] [--out file] [--db f]
-  piagentic stats [--workspace path] [--db f]
-  piagentic prune --older-than 90d [--yes] [--db f]
-  piagentic queue [--db f | --server URL] [--resume]
+  piagentic status <run-id> [--server URL]
+  piagentic cancel <run-id> [--server URL]
+  piagentic answer <run-id> [--decision approve|revise|reject] [--feedback text] [--server URL]
+  piagentic diff <run-id> [--patch] [--server URL]
+  piagentic retry <run-id> [--server URL]
+  piagentic history [--outcome DONE] [--workspace path] [--since 7d] [--server URL]
+  piagentic export <run-id> [--format markdown|json] [--out file] [--server URL]
+  piagentic stats [--workspace path] [--server URL]
+  piagentic prune --older-than 90d [--yes] [--server URL]
+  piagentic queue [--server URL] [--resume] | queue promote <run-id>
   piagentic config --dir ./repo [--raw]
   piagentic init [--dir ./repo] [--full]
   piagentic validate-config <file-or-dir>
   piagentic cleanup-branches --dir ./repo [--yes]
-  piagentic mcp [--db f] [--allowed-root DIR]...
+  piagentic mcp [--server URL] [--transport stdio|http] [--host H] [--port N]
 `);
       return cmd === "help" ? 0 : 2;
   }
@@ -676,7 +898,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   main()
     .then((code) => process.exit(code))
     .catch((e) => {
-      console.error(e);
+      console.error(e instanceof Error ? e.message : e);
       process.exit(1);
     });
 }

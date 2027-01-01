@@ -73,9 +73,6 @@ export function push(cwd: string, branch: string): void {
     throw new GitPolicyError("refusing to push default branch");
   must(cwd, ["push", "-u", "origin", branch], 180000);
 }
-export function diffStat(cwd: string, baseRef = "HEAD"): string {
-  return git(cwd, ["diff", "--stat", baseRef]).stdout;
-}
 export function diffNumstat(
   cwd: string,
   baseRef = "HEAD",

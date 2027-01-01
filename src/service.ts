@@ -19,6 +19,7 @@ import { Executor } from "./executor.js";
 import * as git from "./git.js";
 import { DEFAULT_RUN_CONFIG, type RunConfig } from "./models.js";
 import {
+  computeStats,
   type RunRecord,
   RunStore,
   type StoredRequest,
@@ -36,10 +37,10 @@ export interface ServiceOptions {
   sessionFactory?: import("./agent-session.js").SessionFactory;
 }
 
-export function projectIdForPath(p: string): string {
+function projectIdForPath(p: string): string {
   return createHash("sha256").update(resolve(p)).digest("hex").slice(0, 16);
 }
-export function projectPathForId(
+function projectPathForId(
   store: RunStore,
   id: string,
   allowedRoots: string[],
@@ -54,7 +55,7 @@ export function projectPathForId(
   }
   return null;
 }
-export function discoverProjects(root: string, depth = 2): string[] {
+function discoverProjects(root: string, depth = 2): string[] {
   const out: string[] = [];
   if (!existsSync(root)) return out;
   const walk = (d: string, level: number) => {
@@ -264,6 +265,39 @@ export async function startService(opts: ServiceOptions): Promise<{
           queued: executor.queuedCount(),
           workers: opts.workers,
         });
+      }
+
+      if (req.method === "GET" && path === "/stats") {
+        const ws = url.searchParams.get("workspace") ?? undefined;
+        return sendJson(
+          res,
+          200,
+          computeStats(store, ws ? resolve(ws) : undefined),
+        );
+      }
+
+      if (req.method === "POST" && path === "/prune") {
+        const body = await readBody(req).catch(
+          () => ({}) as Record<string, unknown>,
+        );
+        const days =
+          typeof body.older_than_days === "number" && body.older_than_days >= 0
+            ? body.older_than_days
+            : 90;
+        const dryRun = body.dry_run !== false;
+        if (dryRun) {
+          const cutoff = new Date(Date.now() - days * 86400_000).toISOString();
+          const count = store
+            .listRuns(undefined, 100000)
+            .filter(
+              (r) =>
+                r.result.startedAt < cutoff &&
+                !["queued", "running"].includes(r.status),
+            ).length;
+          return sendJson(res, 200, { count, deleted: false });
+        }
+        const count = store.prune(days);
+        return sendJson(res, 200, { count, deleted: true });
       }
 
       if (req.method === "POST" && path === "/runs") {
