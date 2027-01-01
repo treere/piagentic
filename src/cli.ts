@@ -161,14 +161,12 @@ const MINIMAL_PIPELINE = `# piagentic pipeline (auto-discovered from .piagentic/
 [[steps]]
 name = "plan"
 uses = "agent.planner"
-phase = "plan"
 on_fail = "retry_step"
 retry_from = "plan"
 
 [[steps]]
 name = "implement"
 uses = "agent.coder"
-phase = "implement"
 on_fail = "retry_step"
 retry_from = "implement"
 
@@ -176,7 +174,6 @@ retry_from = "implement"
 name = "test"
 uses = "command"
 verify = true
-phase = "test"
 argv = ["npm", "test"]
 # on_fail = "retry_step"
 # retry_from = "implement"
@@ -184,14 +181,12 @@ argv = ["npm", "test"]
 [[steps]]
 name = "review"
 uses = "agent.reviewer"
-phase = "review"
 on_fail = "retry_step"
 retry_from = "implement"
 
 [[steps]]
 name = "integrate"
 uses = "agent.integrator"
-phase = "integrate"
 
 [done_when]
 plan = true

@@ -28,19 +28,16 @@ tools = ["read", "git_read", "git_write"]
 [[steps]]
 name = "plan"
 uses = "agent.planner"
-phase = "plan"
 
 [[steps]]
 name = "implement"
 uses = "agent.coder"
-phase = "implement"
 on_fail = "retry_step"
 retry_from = "implement"
 
 [[steps]]
 name = "test"
 uses = "command"
-phase = "test"
 verify = true
 # Verification is declared here, in the pipeline: add e.g. argv = ["pytest", "-q"].
 # A verify step without argv reports incomplete and the run cannot go DONE.
@@ -50,14 +47,12 @@ retry_from = "implement"
 [[steps]]
 name = "review"
 uses = "agent.reviewer"
-phase = "review"
 on_fail = "retry_step"
 retry_from = "implement"
 
 [[steps]]
 name = "integrate"
 uses = "agent.integrator"
-phase = "integrate"
 
 [done_when]
 plan = true
