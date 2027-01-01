@@ -1168,12 +1168,6 @@ export async function runTask(
     };
 
     const runStep = async (step: StepDef): Promise<StepOutcome> => {
-      if (step.uses === "fail")
-        return {
-          ok: false,
-          error: `step '${step.name}' is a fail step`,
-          outputTail: "",
-        };
       if (step.uses === "command") {
         if (!step.argv.length)
           return {
