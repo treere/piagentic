@@ -3,12 +3,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { toMcpConfig } from "../src/agent-session.js";
 import { runTaskEntry } from "../src/api.js";
 import { parsePipeline } from "../src/config.js";
-import { createMcpControlServer } from "../src/mcp-server.js";
 import { DEFAULT_RUN_CONFIG } from "../src/models.js";
 import { startService } from "../src/service.js";
 import { makeRepo, waitFor } from "./helpers/repo.js";
@@ -138,7 +137,7 @@ committed = false
   }, 60000);
 });
 
-describe("MCP control shim (stateless client of the daemon)", () => {
+describe("MCP control embedded in the daemon (/mcp)", () => {
   const SIMPLE_PIPELINE = `
 [[steps]]
 name = "implement"
@@ -153,20 +152,15 @@ committed = false
   let svc: Awaited<ReturnType<typeof startService>>;
   let repo: string;
   let client: Client;
-  let deadClient: Client;
 
-  const toolJson = async (
-    c: Client,
-    name: string,
-    args: Record<string, unknown> = {},
-  ) => {
-    const r = await c.callTool({ name, arguments: args });
+  const toolJson = async (name: string, args: Record<string, unknown> = {}) => {
+    const r = await client.callTool({ name, arguments: args });
     const first = (r.content as { text?: string }[])[0];
     return JSON.parse(first?.text ?? "null");
   };
 
   beforeAll(async () => {
-    repo = makeRepo({ prefix: "piagentic-mcp-shim-" });
+    repo = makeRepo({ prefix: "piagentic-mcp-embedded-" });
     const cfgDir = join(repo, ".piagentic");
     mkdirSync(cfgDir, { recursive: true });
     writeFileSync(join(cfgDir, "pipeline.toml"), SIMPLE_PIPELINE);
@@ -177,7 +171,7 @@ committed = false
       text: json({ summary: "ok", changed_files: ["hello.txt"] }),
     }));
     svc = await startService({
-      storePath: join(tmpdir(), `piagentic-mcp-shim-${process.pid}.db`),
+      storePath: join(tmpdir(), `piagentic-mcp-embedded-${process.pid}.db`),
       port: 0,
       host: "127.0.0.1",
       workers: 2,
@@ -186,64 +180,48 @@ committed = false
       configPath: null,
       sessionFactory: factory,
     });
-    const base = `http://127.0.0.1:${svc.port}`;
-    const link = async (serverUrl: string) => {
-      const { server } = createMcpControlServer({ serverUrl });
-      const [clientT, serverT] = InMemoryTransport.createLinkedPair();
-      const c = new Client({ name: "test", version: "0.0.0" });
-      await Promise.all([c.connect(clientT), server.connect(serverT)]);
-      return c;
-    };
-    client = await link(base);
-    deadClient = await link("http://127.0.0.1:9");
+    const transport = new StreamableHTTPClientTransport(
+      new URL(`http://127.0.0.1:${svc.port}/mcp`),
+    );
+    client = new Client({ name: "test", version: "0.0.0" });
+    await client.connect(transport);
   });
 
   afterAll(async () => {
     await client.close();
-    await deadClient.close();
     await svc.close();
   });
 
-  it("submits and follows a run through the daemon", async () => {
-    const projects = await toolJson(client, "projects_list");
+  it("submits and follows a run through the embedded MCP endpoint", async () => {
+    const projects = await toolJson("projects_list");
     expect(projects.some((p: any) => p.path === repo)).toBe(true);
 
-    const submitted = await toolJson(client, "run_submit", {
+    const submitted = await toolJson("run_submit", {
       task: "Add hello",
       dir: repo,
     });
     expect(typeof submitted.run_id).toBe("string");
 
     const status = await waitFor(async () => {
-      const st = await toolJson(client, "run_status", {
+      const st = await toolJson("run_status", {
         run_id: submitted.run_id,
       });
       return st.status === "DONE" ? st : undefined;
     });
     expect(status.outcome).toBe("DONE");
 
-    const events = await toolJson(client, "run_events", {
+    const events = await toolJson("run_events", {
       run_id: submitted.run_id,
     });
     expect(Array.isArray(events)).toBe(true);
     expect(events.length).toBeGreaterThan(0);
 
-    expect(await toolJson(client, "queue_list")).toEqual([]);
-    const stats = await toolJson(client, "stats_summary", {});
-    expect(stats.total).toBeGreaterThanOrEqual(1);
-  }, 60000);
+    const diff = await toolJson("run_diff", { run_id: submitted.run_id });
+    expect(Array.isArray(diff.files)).toBe(true);
+    expect(typeof diff.diff).toBe("string");
 
-  it("errors clearly when the daemon is unreachable", async () => {
-    let msg = "";
-    try {
-      const r = await deadClient.callTool({
-        name: "run_submit",
-        arguments: { task: "x", dir: repo },
-      });
-      msg = (r.content as { text?: string }[])[0]?.text ?? "";
-    } catch (e) {
-      msg = (e as Error).message;
-    }
-    expect(msg).toContain("daemon not reachable");
+    expect(await toolJson("queue_list")).toEqual([]);
+    const stats = await toolJson("stats_summary", {});
+    expect(stats.total).toBeGreaterThanOrEqual(1);
   }, 60000);
 });

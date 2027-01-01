@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import {
   createServer,
@@ -7,6 +6,7 @@ import {
 } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
   CONFIG_DIR,
   CONFIG_FILE,
@@ -15,9 +15,13 @@ import {
 } from "./config.js";
 import { Executor } from "./executor.js";
 import * as git from "./git.js";
+import { createDaemonMcpServer } from "./mcp-server.js";
 import { DEFAULT_RUN_CONFIG, type RunConfig } from "./models.js";
 import {
   computeStats,
+  discoverProjects,
+  isProjectDir,
+  projectIdForPath,
   type RunRecord,
   RunStore,
   type StoredRequest,
@@ -35,9 +39,6 @@ export interface ServiceOptions {
   sessionFactory?: import("./agent-session.js").SessionFactory;
 }
 
-function projectIdForPath(p: string): string {
-  return createHash("sha256").update(resolve(p)).digest("hex").slice(0, 16);
-}
 function projectPathForId(
   store: RunStore,
   id: string,
@@ -55,43 +56,6 @@ function projectPathForId(
   }
   return null;
 }
-function isProjectDir(d: string): boolean {
-  return (
-    existsSync(join(d, ".git")) ||
-    existsSync(join(d, CONFIG_DIR, "pipeline.toml")) ||
-    existsSync(join(d, CONFIG_FILE))
-  );
-}
-
-function discoverProjects(root: string, depth = 3): string[] {
-  const out: string[] = [];
-  if (!existsSync(root)) return out;
-  const walk = (d: string, level: number) => {
-    if (isProjectDir(d)) {
-      out.push(resolve(d));
-      return;
-    }
-    if (level <= 0) return;
-    let entries: string[] = [];
-    try {
-      entries = readdirSync(d);
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      if (e.startsWith(".") || e === "node_modules") continue;
-      const p = join(d, e);
-      try {
-        if (statSync(p).isDirectory()) walk(p, level - 1);
-      } catch {
-        /* ignore */
-      }
-    }
-  };
-  walk(root, depth);
-  return out;
-}
-
 interface SubmitBody {
   task?: string;
   dir?: string;
@@ -313,6 +277,20 @@ export async function startService(opts: ServiceOptions): Promise<{
         }
         const count = store.prune(days);
         return sendJson(res, 200, { count, deleted: true });
+      }
+
+      if (path === "/mcp") {
+        const mcpServer = createDaemonMcpServer({
+          store,
+          executor,
+          allowedRoots: opts.allowedRoots,
+        });
+        const transport = new StreamableHTTPServerTransport({
+          sessionIdGenerator: undefined,
+        });
+        await mcpServer.server.connect(transport);
+        await transport.handleRequest(req, res);
+        return;
       }
 
       if (req.method === "POST" && path === "/runs") {

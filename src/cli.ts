@@ -1059,31 +1059,6 @@ const cleanupBranchesCommand = verb(
   },
 );
 
-const mcpCommand = verb(
-  "mcp",
-  "Start the MCP control shim (stateless client of the daemon)",
-  {
-    server: serverArg(),
-    transport: S("stdio|http"),
-    host: S("HTTP transport host"),
-    port: S("HTTP transport port"),
-  },
-  async ({ args }) => {
-    const { main: mcpMain } = await import("./mcp-server.js");
-    const mcpArgv: string[] = [];
-    if (strArg(args.server)) mcpArgv.push("--server", strArg(args.server));
-    if (strArg(args.transport))
-      mcpArgv.push("--transport", strArg(args.transport));
-    if (strArg(args.host)) mcpArgv.push("--host", strArg(args.host));
-    if (strArg(args.port)) mcpArgv.push("--port", strArg(args.port));
-    await mcpMain(mcpArgv);
-    // mcpMain resolved as soon as the transport connected; park here
-    // (returning would let main()'s process.exit kill the server).
-    await new Promise(() => {});
-    return 0;
-  },
-);
-
 const rootCommand = defineCommand({
   meta: {
     name: "piagentic",
@@ -1112,7 +1087,6 @@ const rootCommand = defineCommand({
     init: initCommand,
     "validate-config": validateConfigCommand,
     "cleanup-branches": cleanupBranchesCommand,
-    mcp: mcpCommand,
   },
 });
 

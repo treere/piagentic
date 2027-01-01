@@ -1,9 +1,52 @@
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { CONFIG_DIR, CONFIG_FILE } from "./config.js";
 import type { RunConfig, RunResult } from "./models.js";
 import type { RunEvent } from "./orchestrator.js";
 import { redactSecrets } from "./util.js";
+
+export function projectIdForPath(p: string): string {
+  return createHash("sha256").update(resolve(p)).digest("hex").slice(0, 16);
+}
+
+export function isProjectDir(d: string): boolean {
+  return (
+    existsSync(join(d, ".git")) ||
+    existsSync(join(d, CONFIG_DIR, "pipeline.toml")) ||
+    existsSync(join(d, CONFIG_FILE))
+  );
+}
+
+export function discoverProjects(root: string, depth = 3): string[] {
+  const out: string[] = [];
+  if (!existsSync(root)) return out;
+  const walk = (d: string, level: number) => {
+    if (isProjectDir(d)) {
+      out.push(resolve(d));
+      return;
+    }
+    if (level <= 0) return;
+    let entries: string[] = [];
+    try {
+      entries = readdirSync(d);
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (e.startsWith(".") || e === "node_modules") continue;
+      const p = join(d, e);
+      try {
+        if (statSync(p).isDirectory()) walk(p, level - 1);
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+  walk(root, depth);
+  return out;
+}
 
 export interface StoredRequest {
   task: string;
