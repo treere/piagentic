@@ -35,7 +35,7 @@ import type {
   RunResult,
 } from "./models.js";
 import { emptyResult, RISK_ORDER } from "./models.js";
-import { cap, classifyTask, redactSecrets, tail } from "./util.js";
+import { cap, classifyTask, loadDotEnv, redactSecrets, tail } from "./util.js";
 import {
   acquireWorkspaceLock,
   type WorkspaceLock,
@@ -43,6 +43,18 @@ import {
 } from "./workspace-lock.js";
 
 class WorkspaceBusyError extends Error {}
+
+/** Resolve pipeline + workspace env for a run (shared by sync and executor entry points). */
+export function prepareRun(
+  workspaceDir: string,
+  configPath: string | null | undefined,
+  pipelineName?: string,
+): { pipeline: PipelineConfig; env: Record<string, string> } {
+  return {
+    pipeline: resolvePipeline(workspaceDir, configPath, pipelineName),
+    env: loadDotEnv(workspaceDir),
+  };
+}
 
 export interface RunEvent {
   runId: string;

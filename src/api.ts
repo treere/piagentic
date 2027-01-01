@@ -1,25 +1,12 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { SessionFactory } from "./agent-session.js";
-import { resolvePipeline } from "./config.js";
 import type { RunConfig, RunResult } from "./models.js";
-import { type RunEvent, type RunOptions, runTask } from "./orchestrator.js";
-import { type RunRecord, RunStore } from "./store.js";
-
-export function loadDotEnv(dir: string): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const cand of [join(dir, ".env"), join(process.cwd(), ".env")]) {
-    if (!existsSync(cand)) continue;
-    for (const line of readFileSync(cand, "utf8").split("\n")) {
-      const m = line.match(
-        /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/,
-      );
-      if (m && !(m[1] in env)) env[m[1]] = m[2].replace(/^["']|["']$/g, "");
-    }
-    break;
-  }
-  return env;
-}
+import {
+  prepareRun,
+  type RunEvent,
+  type RunOptions,
+  runTask,
+} from "./orchestrator.js";
+import { type RunRecord, RunStore, statusForOutcome } from "./store.js";
 
 export interface RunTaskOptions {
   configPath?: string | null;
@@ -38,12 +25,11 @@ export async function runTaskEntry(
   config: RunConfig,
   opts: RunTaskOptions,
 ): Promise<RunResult> {
-  const pipeline = resolvePipeline(
+  const { pipeline, env } = prepareRun(
     workspaceDir,
     opts.configPath,
     config.pipelineName,
   );
-  const env = loadDotEnv(workspaceDir);
   let store: RunStore | null = null;
   if (opts.storePath) store = new RunStore(opts.storePath);
   let result: RunResult;
@@ -63,14 +49,7 @@ export async function runTaskEntry(
     if (store) {
       const rec: RunRecord = {
         result,
-        status:
-          result.outcome === "DONE"
-            ? "DONE"
-            : result.outcome === "CANCELLED"
-              ? "CANCELLED"
-              : result.outcome === "SUSPENDED"
-                ? "AWAITING_HUMAN"
-                : "FAILED",
+        status: statusForOutcome(result.outcome),
         promoted: false,
         request: {
           task,

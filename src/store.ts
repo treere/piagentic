@@ -21,6 +21,17 @@ export type RunStatus =
   | "CANCELLED"
   | "INTERRUPTED";
 
+/** Map a run outcome to its stored status (single source for api + executor). */
+export function statusForOutcome(outcome: RunResult["outcome"]): RunStatus {
+  return outcome === "DONE"
+    ? "DONE"
+    : outcome === "CANCELLED"
+      ? "CANCELLED"
+      : outcome === "SUSPENDED"
+        ? "AWAITING_HUMAN"
+        : "FAILED";
+}
+
 export interface RunRecord {
   result: RunResult;
   request: StoredRequest | null;

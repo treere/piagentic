@@ -1,3 +1,22 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+/** Load workspace .env (first existing file wins: workspace, then cwd). */
+export function loadDotEnv(dir: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const cand of [join(dir, ".env"), join(process.cwd(), ".env")]) {
+    if (!existsSync(cand)) continue;
+    for (const line of readFileSync(cand, "utf8").split("\n")) {
+      const m = line.match(
+        /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/,
+      );
+      if (m && !(m[1] in env)) env[m[1]] = m[2].replace(/^["']|["']$/g, "");
+    }
+    break;
+  }
+  return env;
+}
+
 const SECRET_RE =
   /(api[_-]?key|token|secret|password|authorization)\s*[:=]\s*\S+/gi;
 export function redactSecrets(text: string): string {

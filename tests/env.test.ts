@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionFactory } from "../src/agent-session.js";
-import { loadDotEnv } from "../src/api.js";
 import { Executor } from "../src/executor.js";
 import { DEFAULT_RUN_CONFIG } from "../src/models.js";
 import { RunStore } from "../src/store.js";
+import { loadDotEnv } from "../src/util.js";
 
 const FLAG = "PIAGENTIC_TEST_FLAG_XYZ";
 const origCwd = process.cwd();

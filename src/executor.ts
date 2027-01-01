@@ -1,5 +1,4 @@
 import type { SessionFactory } from "./agent-session.js";
-import { loadDotEnv } from "./api.js";
 import { resolvePipeline } from "./config.js";
 import {
   emptyResult,
@@ -9,11 +8,17 @@ import {
 } from "./models.js";
 import {
   type GateAnswer,
+  prepareRun,
   type RunEvent,
   runTask,
   SUSPEND_GATE,
 } from "./orchestrator.js";
-import type { RunRecord, RunStore, StoredRequest } from "./store.js";
+import {
+  type RunRecord,
+  type RunStore,
+  type StoredRequest,
+  statusForOutcome,
+} from "./store.js";
 import { redactSecrets } from "./util.js";
 
 interface ActiveRun {
@@ -358,7 +363,7 @@ export class Executor {
       this.emit(e);
     };
     try {
-      const pipeline = resolvePipeline(
+      const { pipeline, env } = prepareRun(
         req.workspaceDir,
         this.defaultConfigPath ?? req.configPath,
         req.config.pipelineName,
@@ -367,7 +372,7 @@ export class Executor {
         pipeline,
         sessionFactory: this.sessionFactory,
         signal: controller.signal,
-        env: loadDotEnv(req.workspaceDir),
+        env,
         onEvent: (e) => onEvent({ ...e, runId }),
         resume: rec0.result.suspension?.resume ?? undefined,
         humanGate: async () => SUSPEND_GATE,
@@ -382,12 +387,7 @@ export class Executor {
         };
         this.store.upsertRun(rec);
       } else {
-        const status =
-          result.outcome === "DONE"
-            ? "DONE"
-            : result.outcome === "CANCELLED"
-              ? "CANCELLED"
-              : "FAILED";
+        const status = statusForOutcome(result.outcome);
         const rec: RunRecord = {
           result: mapped,
           request: req,
