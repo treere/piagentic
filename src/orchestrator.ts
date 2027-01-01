@@ -505,14 +505,10 @@ export async function runTask(
                 ? ["read", "git_read"]
                 : ["read"],
         model: null,
-        fallbackModel: null,
         skills: [],
         mcp: [],
         writeTools: null,
-        nativeTools: "auto",
         reasoningEffort: "",
-        toolCallsLimit: null,
-        historyMaxTurns: null,
       };
     }
     const getAgent = (name: string): AgentDef =>

@@ -24,14 +24,10 @@ export interface AgentDef {
   systemPrompt: string;
   tools: string[];
   model: string | null;
-  fallbackModel: string | null;
   skills: string[];
   mcp: string[];
   writeTools: boolean | null;
-  nativeTools: string;
   reasoningEffort: string;
-  toolCallsLimit: number | null;
-  historyMaxTurns: number | null;
 }
 export interface StepDef {
   name: string;
@@ -160,16 +156,10 @@ export function parsePipeline(
       systemPrompt: prompt || (DEFAULT_AGENT_SYSTEM_PROMPTS[role] ?? ""),
       tools: strArr(r.tools),
       model: str(r.model) || null,
-      fallbackModel: str(r.fallback_model) || null,
       skills: strArr(r.skills),
       mcp: strArr(r.mcp),
       writeTools: typeof r.write_tools === "boolean" ? r.write_tools : null,
-      nativeTools: str(r.native_tools, "auto"),
       reasoningEffort: str(r.reasoning_effort),
-      toolCallsLimit:
-        typeof r.tool_calls_limit === "number" ? r.tool_calls_limit : null,
-      historyMaxTurns:
-        typeof r.history_max_turns === "number" ? r.history_max_turns : null,
     };
   });
   for (const a of agents)

@@ -122,8 +122,6 @@ function toRunConfig(body: SubmitBody): RunConfig {
     pipelineName: body.pipeline_name ?? pick("pipelineName") ?? "",
     baseBranch: body.base_branch ?? pick("baseBranch") ?? "",
     model: body.model ?? pick("model") ?? null,
-    toolCallsLimit: pick("toolCallsLimit") ?? DEFAULT_RUN_CONFIG.toolCallsLimit,
-    requestLimit: pick("requestLimit") ?? null,
     commandTimeout: pick("commandTimeout") ?? DEFAULT_RUN_CONFIG.commandTimeout,
     stallGateAfter: pick("stallGateAfter") ?? 0,
   };

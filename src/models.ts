@@ -21,8 +21,6 @@ export const RISK_ORDER: Record<string, number> = {
 export interface RunConfig {
   maxIterations: number;
   maxTokens: number; // 0 = unlimited
-  toolCallsLimit: number; // per model call; 0 = unlimited (informational with Pi)
-  requestLimit: number | null;
   commandTimeout: number; // seconds
   allowPush: boolean;
   openPr: boolean;
@@ -38,8 +36,6 @@ export interface RunConfig {
 export const DEFAULT_RUN_CONFIG: RunConfig = {
   maxIterations: 3,
   maxTokens: 0,
-  toolCallsLimit: 100,
-  requestLimit: null,
   commandTimeout: 120,
   allowPush: false,
   openPr: false,
