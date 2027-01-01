@@ -119,6 +119,10 @@ export interface StoredRequest {
   workspaceDir: string;
   config: RunConfig;
   configPath: string | null;
+  /** Set when this run was queued by another run's scoped submit_task tool. */
+  parentRunId?: string;
+  /** Triage priority recorded by the submitting agent, when applicable. */
+  priority?: string;
 }
 
 export type RunStatus =

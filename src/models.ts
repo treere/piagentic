@@ -1,5 +1,30 @@
 type Outcome = "DONE" | "FAILED" | "CANCELLED" | "SUSPENDED";
-type TaskKind = "bugfix" | "feature" | "refactor" | "docs" | "chore";
+export type TaskKind = "bugfix" | "feature" | "refactor" | "docs" | "chore";
+export const TASK_KINDS: readonly string[] = [
+  "bugfix",
+  "feature",
+  "refactor",
+  "docs",
+  "chore",
+];
+
+/** Input for the scoped native `submit_task` tool (declared via agent `tools`). */
+export interface TriageTaskInput {
+  title: string;
+  description: string;
+  kind: string;
+  priority: string;
+}
+export type TaskSubmitter = (
+  t: TriageTaskInput,
+) => Promise<{ run_id: string } | { error: string }>;
+
+export interface RecentTaskInfo {
+  run_id: string;
+  title: string;
+  status: string;
+}
+export type RecentTaskLister = (limit: number) => Promise<RecentTaskInfo[]>;
 type Risk = "low" | "medium" | "high";
 export const RISK_ORDER: Record<string, number> = {
   low: 0,

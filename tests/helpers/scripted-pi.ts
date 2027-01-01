@@ -47,6 +47,8 @@ interface ScriptContext {
   name: string;
   cwd: string;
   prompt: string;
+  /** The session request (lets scripts simulate model tool calls via backends). */
+  req: SessionRequest;
   /** 1-based call index within this agent session. */
   sessionCall: number;
 }
@@ -90,6 +92,7 @@ class ScriptedSession implements SessionLike {
       cwd: this.req.cwd,
       prompt: text,
       sessionCall: this.calls,
+      req: this.req,
     });
     if (step.hang)
       return new Promise<void>(() => {

@@ -3,8 +3,12 @@ import { resolvePipeline } from "./config.js";
 import {
   emptyResult,
   type GateState,
+  type RecentTaskLister,
   type ResumeState,
   type RunConfig,
+  TASK_KINDS,
+  type TaskKind,
+  type TaskSubmitter,
 } from "./models.js";
 import {
   type GateAnswer,
@@ -27,6 +31,9 @@ interface ActiveRun {
 
 export type AnswerApplied =
   "approve" | "revise" | "rejected" | "timeout-abort" | "timeout-auto-approve";
+
+const MAX_SUBMITTED_TASKS = 20;
+const TASK_PRIORITIES = ["low", "normal", "high", "urgent"];
 
 export class Executor {
   private queues = new Map<string, string[]>(); // workspace -> runIds FIFO
@@ -359,6 +366,53 @@ export class Executor {
       this.store.addEvent(e);
       this.emit(e);
     };
+    // Scoped native tools for triage-style agents: submissions are
+    // bounded (enum validation, per-run cap, duplicate titles) and
+    // linked to this run as their parent.
+    let submittedCount = 0;
+    const taskSubmitter: TaskSubmitter = async (t) => {
+      if (!t.title?.trim()) return { error: "title is required" };
+      if (!TASK_KINDS.includes(t.kind))
+        return {
+          error: `invalid kind '${t.kind}' (allowed: ${TASK_KINDS.join(", ")})`,
+        };
+      if (!TASK_PRIORITIES.includes(t.priority))
+        return {
+          error: `invalid priority '${t.priority}' (allowed: ${TASK_PRIORITIES.join(", ")})`,
+        };
+      if (submittedCount >= MAX_SUBMITTED_TASKS)
+        return {
+          error: `submission cap reached (${MAX_SUBMITTED_TASKS} tasks per run)`,
+        };
+      const norm = (x: string) => x.toLowerCase().replace(/\s+/g, " ").trim();
+      const title = norm(t.title);
+      const dup = this.store
+        .listRuns(req.workspaceDir, 50)
+        .find((r) => norm(r.result.task.split("\n")[0] ?? "") === title);
+      if (dup)
+        return {
+          error: `duplicate of run ${dup.result.runId} (${dup.status})`,
+        };
+      submittedCount++;
+      const child = this.submit({
+        task: `${t.title.trim()}\n\n${t.description.trim()}`.trim(),
+        workspaceDir: req.workspaceDir,
+        config: { ...req.config, taskKind: t.kind as TaskKind },
+        configPath: req.configPath,
+        parentRunId: runId,
+        priority: t.priority,
+      });
+      return { run_id: child.result.runId };
+    };
+    const recentTaskLister: RecentTaskLister = async (limit) =>
+      this.store
+        .listRuns(req.workspaceDir, Math.min(Math.max(limit || 20, 1), 100))
+        .map((r) => ({
+          run_id: r.result.runId,
+          title: r.result.task,
+          status: r.status,
+        }));
+
     try {
       const { pipeline, env } = prepareRun(
         req.workspaceDir,
@@ -373,6 +427,8 @@ export class Executor {
         onEvent: (e) => onEvent({ ...e, runId }),
         resume: rec0.result.suspension?.resume ?? undefined,
         humanGate: async () => SUSPEND_GATE,
+        taskSubmitter,
+        recentTaskLister,
       });
       const mapped = { ...result, runId };
       if (result.outcome === "SUSPENDED" && result.suspension) {

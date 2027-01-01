@@ -1,6 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
+import type {
+  RecentTaskLister,
+  TaskSubmitter,
+  TriageTaskInput,
+} from "./models.js";
 import { cap, redactSecrets } from "./util.js";
 
 export interface SessionLike {
@@ -28,6 +33,10 @@ export interface SessionRequest {
   coderCheck: string[];
   /** Workspace root for the guard extension (writes must stay inside). */
   workspaceRoot: string;
+  /** Scoped native `submit_task` tool backend (present only when declared in agent tools). */
+  submitTask?: TaskSubmitter;
+  /** Scoped native `list_recent_tasks` tool backend (present only when declared). */
+  listRecentTasks?: RecentTaskLister;
   /** Agent-side MCP servers resolved from the pipeline config (opt-in per agent). */
   mcpServers?: { name: string; config: Record<string, unknown> }[];
   /** How declared skills reach the model: inline (prompt) | native (loader paths) | off. Default inline. */
@@ -419,8 +428,61 @@ export const piSessionFactory: SessionFactory = async (req) => {
         },
       ]
     : [];
+  const submitTask: TaskSubmitter | undefined = req.submitTask;
+  const listRecentTasks: RecentTaskLister | undefined = req.listRecentTasks;
+  const makeSubmitTaskTool = (submit: TaskSubmitter) => ({
+    name: "submit_task",
+    label: "submit_task",
+    description:
+      "Queue a new task in this run's workspace. Bounded: kind/priority enums, per-run cap, duplicate titles rejected. Returns the queued run id.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        description: { type: "string" },
+        kind: {
+          type: "string",
+          enum: ["bugfix", "feature", "refactor", "docs", "chore"],
+        },
+        priority: {
+          type: "string",
+          enum: ["low", "normal", "high", "urgent"],
+        },
+      },
+      required: ["title", "description", "kind", "priority"],
+    },
+    execute: async (_id: string, params: unknown) => {
+      const r = await submit(params as TriageTaskInput);
+      return {
+        content: [{ type: "text", text: JSON.stringify(r) }],
+        details: r,
+      };
+    },
+  });
+  const makeListRecentTasksTool = (list: RecentTaskLister) => ({
+    name: "list_recent_tasks",
+    label: "list_recent_tasks",
+    description:
+      "List recent runs in this workspace (run id, task title, status) to avoid duplicates.",
+    parameters: {
+      type: "object",
+      properties: { limit: { type: "number" } },
+    },
+    execute: async (_id: string, params: unknown) => {
+      const list2 = await list((params as { limit?: number }).limit ?? 20);
+      return {
+        content: [{ type: "text", text: JSON.stringify(list2) }],
+        details: list2,
+      };
+    },
+  });
+  const nativeTools = [
+    ...(submitTask ? [makeSubmitTaskTool(submitTask)] : []),
+    ...(listRecentTasks ? [makeListRecentTasksTool(listRecentTasks)] : []),
+  ];
   const customTools = [
     ...captureTools,
+    ...nativeTools,
     ...(req.coderCheck.length
       ? [runCheckToolDefinition(req.coderCheck, req.cwd, 120)]
       : []),
@@ -453,6 +515,8 @@ export const piSessionFactory: SessionFactory = async (req) => {
       ...req.tools,
       ...(req.coderCheck.length ? ["run_check"] : []),
       ...(req.captureTool ? [req.captureTool.name] : []),
+      ...(req.submitTask ? ["submit_task"] : []),
+      ...(req.listRecentTasks ? ["list_recent_tasks"] : []),
       ...(mcpServers.length ? ["codemode", "tool_search", "mcp__*"] : []),
     ],
     customTools,

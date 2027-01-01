@@ -29,10 +29,12 @@ import type {
   CheckpointInfo,
   GateState,
   Plan,
+  RecentTaskLister,
   ResumeState,
   ReviewVerdict,
   RunConfig,
   RunResult,
+  TaskSubmitter,
 } from "./models.js";
 import { emptyResult, RISK_ORDER } from "./models.js";
 import { cap, classifyTask, loadDotEnv, redactSecrets, tail } from "./util.js";
@@ -97,6 +99,9 @@ export interface RunOptions {
   env?: Record<string, string>;
   /** Resume a previously suspended run from its persisted state. */
   resume?: ResumeState;
+  /** Scoped native-tool backends (daemon executor provides these in production). */
+  taskSubmitter?: TaskSubmitter;
+  recentTaskLister?: RecentTaskLister;
 }
 
 interface Attempt {
@@ -569,6 +574,12 @@ export async function runTask(
         workspaceRoot: ws,
         mcpServers,
         captureTool: captureToolSpec(agent.captureAs),
+        ...(agent.tools.includes("submit_task") && opts.taskSubmitter
+          ? { submitTask: opts.taskSubmitter }
+          : {}),
+        ...(agent.tools.includes("list_recent_tasks") && opts.recentTaskLister
+          ? { listRecentTasks: opts.recentTaskLister }
+          : {}),
         onEvent: (e) => {
           const ev = (e && typeof e === "object" ? e : {}) as Record<
             string,
