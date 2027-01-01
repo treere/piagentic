@@ -21,22 +21,34 @@ npm run build
 
 ## Usage
 
+Piagentic follows the Docker model: one daemon (`serve`) owns the run
+store, queue, workers and gates; the CLI, the MCP control server and
+the dashboard are thin clients of its HTTP API.
+
 ```bash
+# start the daemon (owns all state; leave it running)
+piagentic serve --port 8765 --db .piagentic.db
+
 # scaffold pipeline config in a repo (minimal .piagentic/pipeline.toml)
 piagentic init --dir /path/to/repo   # then set your test argv in [[steps]] test
 
-# run a task (commits on a task branch; no push by default)
+# run a task through the daemon, attached to its live events
+# (commits on a task branch; no push by default; gates prompt on stdin)
 piagentic run --task "Add retry to the API client" --dir /path/to/repo
 
 # different model per step / push / PR / worktree via pipeline TOML + flags
 piagentic run --task "..." --dir /path/to/repo --model anthropic/claude-sonnet-4-5 --push --open-pr
 
-# service + dashboard
-piagentic serve --port 8765 --db .piagentic.db
+# fire-and-forget + follow
 piagentic submit --task "..." --dir /path/to/repo --server http://127.0.0.1:8765
 piagentic watch <run-id> --server http://127.0.0.1:8765
+piagentic cancel <run-id> | piagentic answer <run-id> --decision approve
+piagentic diff <run-id> | piagentic retry <run-id>
 
-# history
+# MCP control server for agents: a stateless shim over the daemon API
+piagentic mcp --server http://127.0.0.1:8765
+
+# history (from the daemon)
 piagentic history --outcome FAILED --workspace myproj --since 7d
 piagentic stats --workspace myproj
 piagentic validate-config .piagentic
