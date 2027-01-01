@@ -558,9 +558,8 @@ const statusCommand = verb(
 
 const historyCommand = verb(
   "history",
-  "List runs (or one run's timeline) from the daemon",
+  "List runs from the daemon (use `status <id>` for one run's detail)",
   {
-    id: POS("Run id (omit to list)"),
     server: serverArg(),
     outcome: S("Filter by outcome"),
     workspace: S("Filter by workspace path"),
@@ -568,34 +567,6 @@ const historyCommand = verb(
   },
   async ({ args }) => {
     const base = daemonBaseOf(args);
-    const id = strArg(args.id);
-    if (id) {
-      const { status, body } = await fetchJson(`${base}/runs/${id}`);
-      if (status === 404) {
-        console.error("run not found");
-        return 1;
-      }
-      const payload = body as RunPayload;
-      const { events, ...summary } = payload;
-      console.log(
-        JSON.stringify(
-          {
-            ...summary,
-            branch: payload.integration?.branch,
-            commit: payload.integration?.commit,
-            pr_url: payload.integration?.prUrl,
-          },
-          null,
-          2,
-        ),
-      );
-      console.log("\n--- events ---");
-      for (const ev of events ?? [])
-        console.log(
-          `[${ev.ts}] ${ev.kind} ${ev.step ?? ""} ${ev.message ?? ""}`,
-        );
-      return 0;
-    }
     const outcome = strArg(args.outcome);
     const ws = strArg(args.workspace);
     const since = strArg(args.since);

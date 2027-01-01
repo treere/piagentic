@@ -162,6 +162,41 @@ describe("CLI as daemon client", () => {
     });
   }, 60000);
 
+  it("status shows one run in detail and history lists runs", async () => {
+    const repo = makeRepo({ prefix: "piagentic-cli-detail-" });
+    writePipeline(repo, SIMPLE_PIPELINE);
+    const run = await runCli([
+      "run",
+      "--task",
+      "Add hello",
+      "--dir",
+      repo,
+      "--server",
+      base,
+    ]);
+    expect(run.status).toBe(0);
+    const { run_id } = JSON.parse(run.stdout) as { run_id: string };
+
+    const st = await runCli(["status", run_id, "--server", base]);
+    expect(st.status).toBe(0);
+    const detail = JSON.parse(st.stdout) as {
+      run_id: string;
+      events?: unknown[];
+    };
+    expect(detail.run_id).toBe(run_id);
+    expect(Array.isArray(detail.events)).toBe(true);
+
+    const hist = await runCli([
+      "history",
+      "--workspace",
+      repo,
+      "--server",
+      base,
+    ]);
+    expect(hist.status).toBe(0);
+    expect(hist.stdout).toContain(run_id);
+  }, 60000);
+
   it("errors clearly when the daemon is unreachable", async () => {
     const r = await runCli([
       "status",
