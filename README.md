@@ -25,7 +25,9 @@ Piagentic follows the Docker model: one daemon (`serve`) owns the run
 store, queue, workers and gates; the CLI and the dashboard are thin
 clients of its HTTP API, and the MCP control tools are served by the
 daemon itself at `/mcp` (Streamable HTTP — point agent clients at
-`http://127.0.0.1:8765/mcp`).
+`http://127.0.0.1:8765/mcp`). The CLI never works offline: even
+`config`, `init`, `validate-config` and `cleanup-branches` are daemon
+operations (only `serve` and help run locally).
 
 ```bash
 # start the daemon (owns all state; leave it running)
@@ -55,7 +57,7 @@ piagentic project remove <project-id>
 # history (from the daemon)
 piagentic history --outcome FAILED --workspace myproj --since 7d
 piagentic stats --workspace myproj
-piagentic validate-config .piagentic
+piagentic validate-config .piagentic --server http://127.0.0.1:8765
 ```
 
 Pipeline config: `.piagentic/pipeline.toml` / `.piagentic.toml` in the

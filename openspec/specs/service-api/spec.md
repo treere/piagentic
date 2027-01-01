@@ -220,3 +220,17 @@ The `serve` daemon SHALL be the only process owning the run store, executor queu
 - **WHEN** runs are submitted through different clients (HTTP, CLI, MCP)
 - **THEN** all clients see the same queue positions and run states from the daemon's single queue
 
+### Requirement: Daemon-mediated filesystem operations
+The service SHALL expose the filesystem operations the CLI delegates to it: `POST /validate-config` (validate a config file or workspace directory readable by the daemon, 422 with the reason when invalid or missing), `POST /init` (scaffold `.piagentic/pipeline.toml` under an allowed root, idempotently refusing to overwrite an existing pipeline), and `POST /cleanup-branches` (list merged agent branches, deleting them only when `dry_run` is false). `GET /projects/{id}/config` SHALL return the resolved pipeline in the canonical summary shape shared with the daemon-backed CLI `config` command, plus the project's config files. The CLI SHALL NOT perform these operations against its local filesystem; only `serve` and help run locally.
+
+#### Scenario: Validate a broken config via the daemon
+- **WHEN** a client posts `/validate-config` for a path whose TOML is unparseable
+- **THEN** the service responds 422 naming the reason and nothing is executed
+
+#### Scenario: Init scaffolds once
+- **WHEN** a client posts `/init` twice for the same directory
+- **THEN** the first creates `.piagentic/pipeline.toml` and the second reports it already exists, leaving the file untouched
+
+#### Scenario: Cleanup preview deletes nothing
+- **WHEN** a client posts `/cleanup-branches` with `dry_run: true`
+- **THEN** it receives the merged agent branch list and no branch is deleted
