@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { relative, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, join, relative, resolve } from "node:path";
 import { cap, redactSecrets } from "./util.js";
 
 export interface SessionLike {
@@ -29,6 +30,12 @@ export interface SessionRequest {
   workspaceRoot: string;
   /** Agent-side MCP servers resolved from the pipeline config (opt-in per agent). */
   mcpServers?: { name: string; config: Record<string, unknown> }[];
+  /** How declared skills reach the model: inline (prompt) | native (loader paths) | off. Default inline. */
+  skillsMode?: "inline" | "native" | "off";
+  /** Allow Pi ambient skill discovery (~/.pi/agent/skills, <cwd>/.pi/skills). Default false. */
+  ambientSkills?: boolean;
+  /** Absolute skill-pack directories for native mode (declared skills of this agent). */
+  skillPaths?: string[];
   /** Structured-output capture tool (submit_plan/submit_changes/submit_review) for this session. */
   captureTool?: {
     name: string;
@@ -267,6 +274,10 @@ export const piSessionFactory: SessionFactory = async (req) => {
       create(): Promise<{ getModel(p: string, id: string): unknown }>;
     };
     createMcpExtension?: (opts?: Record<string, unknown>) => unknown;
+    createSyntheticSourceInfo?: (
+      path: string,
+      opts?: Record<string, unknown>,
+    ) => unknown;
     createCodemodeExtension?: (opts?: Record<string, unknown>) => unknown;
     createToolSearchExtension?: () => unknown;
     getAgentDir(): string;
@@ -335,11 +346,60 @@ export const piSessionFactory: SessionFactory = async (req) => {
       }),
     );
   }
+  const skillsMode = req.skillsMode ?? "inline";
+  // Native mode: register declared packs as synthetic Pi skills via
+  // skillsOverride (path discovery silently skips packs without YAML
+  // frontmatter; synthetic objects always register, with description
+  // from frontmatter or the first heading).
+  const makeSynthetic = pi.createSyntheticSourceInfo;
+  const declaredSkills =
+    skillsMode === "native" && req.skillPaths?.length && makeSynthetic
+      ? req.skillPaths.flatMap((packDir) => {
+          const filePath = join(packDir, "SKILL.md");
+          if (!existsSync(filePath)) return [];
+          const content = readFileSync(filePath, "utf8");
+          const name = basename(packDir);
+          const description =
+            content.match(/^description:\s*(.+)$/m)?.[1]?.trim() ??
+            content.match(/^#\s+(.+)$/m)?.[1]?.trim() ??
+            `Project skill ${name}`;
+          return [
+            {
+              name,
+              description,
+              filePath,
+              baseDir: packDir,
+              sourceInfo: makeSynthetic(filePath, { source: "sdk" }),
+              disableModelInvocation: false,
+            },
+          ];
+        })
+      : [];
   const resourceLoader = new pi.DefaultResourceLoader({
     cwd: req.cwd,
     agentDir: pi.getAgentDir(),
     systemPrompt: req.systemPrompt,
     extensionFactories,
+    // Factory sessions use only pipeline-declared skills (inlined into the
+    // system prompt, or registered as synthetic skills in native mode);
+    // ambient Pi discovery is opt-in per project (ambient_skills).
+    noSkills: skillsMode === "off" ? true : !(req.ambientSkills ?? false),
+    ...(declaredSkills.length
+      ? {
+          skillsOverride: (current: {
+            skills: Array<{ name: string }>;
+            diagnostics: unknown[];
+          }) => ({
+            skills: [
+              ...current.skills.filter(
+                (sk) => !declaredSkills.some((d) => d.name === sk.name),
+              ),
+              ...declaredSkills,
+            ],
+            diagnostics: current.diagnostics,
+          }),
+        }
+      : {}),
   });
   await resourceLoader.reload();
 

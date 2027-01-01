@@ -602,6 +602,8 @@ export async function startService(opts: ServiceOptions): Promise<{
                   coder_check: pr.coderCheck,
                   coder_write_tools: pr.coderWriteTools,
                   reasoning_effort: pr.reasoningEffort,
+                  skills_mode: pr.skillsMode,
+                  ambient_skills: pr.ambientSkills,
                 },
                 mcp_servers: Object.keys(pipeline.mcpServers),
               },

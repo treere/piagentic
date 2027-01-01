@@ -522,6 +522,11 @@ export async function runTask(
       let s = sessions.get(key);
       if (s) return s;
       const system = agent.systemPrompt || undefined;
+      const baseDir = pipeline.baseDir;
+      const nativeSkillPaths =
+        pipeline.project.skillsMode === "native" && baseDir
+          ? agent.skills.map((sk) => resolve(baseDir, "skills", sk))
+          : [];
       const mcpServers = (agent.mcp ?? []).map((name) => {
         const def = pipeline.mcpServers[name];
         if (!def)
@@ -544,6 +549,9 @@ export async function runTask(
         thinking:
           agent.reasoningEffort || pipeline.project.reasoningEffort || "",
         coderCheck: agent.role === "coder" ? pipeline.project.coderCheck : [],
+        skillsMode: pipeline.project.skillsMode,
+        ambientSkills: pipeline.project.ambientSkills,
+        skillPaths: nativeSkillPaths,
         workspaceRoot: ws,
         mcpServers,
         captureTool: captureToolForRole(agent.role),

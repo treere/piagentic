@@ -52,6 +52,8 @@ interface DoneWhen {
   approved: boolean;
   committed: boolean;
 }
+type SkillsMode = "inline" | "native" | "off";
+
 interface ProjectConfig {
   worktreeSupported: boolean;
   worktreeDefault: boolean;
@@ -64,8 +66,11 @@ interface ProjectConfig {
   coderCheck: string[];
   coderWriteTools: boolean;
   reasoningEffort: string;
+  skillsMode: SkillsMode;
+  ambientSkills: boolean;
 }
 export interface PipelineConfig {
+  baseDir: string | null;
   agents: AgentDef[];
   steps: StepDef[];
   doneWhen: DoneWhen;
@@ -96,6 +101,8 @@ const DEFAULT_PROJECT: ProjectConfig = {
   coderCheck: [],
   coderWriteTools: true,
   reasoningEffort: "",
+  skillsMode: "inline",
+  ambientSkills: false,
 };
 
 function record(v: unknown): Record<string, unknown> {
@@ -133,6 +140,18 @@ export function parsePipeline(
     throw new Error(`invalid TOML in ${source}: ${(e as Error).message}`);
   }
 
+  const projectRawEarly = record(raw.project);
+  const skillsModeEarly = str(projectRawEarly.skills_mode, "inline");
+  if (
+    skillsModeEarly !== "inline" &&
+    skillsModeEarly !== "native" &&
+    skillsModeEarly !== "off"
+  )
+    throw new Error(
+      `invalid skills_mode '${skillsModeEarly}' (allowed: inline, native, off)`,
+    );
+  const skillsMode = skillsModeEarly as SkillsMode;
+
   const agents: AgentDef[] = ((raw.agents as unknown[]) ?? []).map((a) => {
     const r = record(a);
     const role = str(r.role, str(r.name, "coder"));
@@ -140,11 +159,14 @@ export function parsePipeline(
     const file = str(r.system_prompt_file);
     if (file) prompt = inlineFile(baseDir, file) || prompt;
     const skillDocs: string[] = [];
-    for (const s of strArr(r.skills)) {
-      if (baseDir) {
-        const p = resolve(baseDir, "skills", s, "SKILL.md");
-        if (existsSync(p)) skillDocs.push(`## Skill: ${s}\n${rf(p, "utf8")}`);
-        else throw new Error(`skill '${s}' not found at ${p}`);
+    if (skillsMode !== "off") {
+      for (const s of strArr(r.skills)) {
+        if (baseDir) {
+          const p = resolve(baseDir, "skills", s, "SKILL.md");
+          if (!existsSync(p)) throw new Error(`skill '${s}' not found at ${p}`);
+          if (skillsMode === "inline")
+            skillDocs.push(`## Skill: ${s}\n${rf(p, "utf8")}`);
+        }
       }
     }
     if (skillDocs.length) prompt = `${prompt}\n\n${skillDocs.join("\n\n")}`;
@@ -249,6 +271,8 @@ export function parsePipeline(
     coderCheck: strArr(pr.coder_check),
     coderWriteTools: bool(pr.coder_write_tools, true),
     reasoningEffort: str(pr.reasoning_effort),
+    skillsMode,
+    ambientSkills: bool(pr.ambient_skills, false),
   };
   if (project.commitToBase) project.worktreeDefault = false;
 
@@ -275,7 +299,16 @@ export function parsePipeline(
     };
   }
 
-  return { agents, steps, doneWhen, project, mcpServers, source, warnings: [] };
+  return {
+    baseDir,
+    agents,
+    steps,
+    doneWhen,
+    project,
+    mcpServers,
+    source,
+    warnings: [],
+  };
 }
 
 export function defaultPipelineText(): string {
