@@ -83,8 +83,6 @@ export interface RunOptions {
   onEvent?: (e: RunEvent) => void;
   /** Non-blocking gate transport (service/executor). May return SUSPEND_GATE. */
   humanGate?: HumanGateFn;
-  /** @deprecated legacy boolean approver; mapped onto humanGate. */
-  approve?: (runId: string, stepName: string) => Promise<boolean>;
   env?: Record<string, string>;
   /** Resume a previously suspended run from its persisted state. */
   resume?: ResumeState;
@@ -704,16 +702,7 @@ export async function runTask(
     };
 
     // --- human gates: ask, suspend, resume ---
-    const legacyApprove = opts.approve;
-    const gateFn: HumanGateFn | undefined =
-      opts.humanGate ??
-      (legacyApprove
-        ? async (req: GateRequest) => ({
-            decision: (await legacyApprove(req.runId, req.step))
-              ? ("approve" as const)
-              : ("reject" as const),
-          })
-        : undefined);
+    const gateFn: HumanGateFn | undefined = opts.humanGate;
 
     type GateOutcome =
       | { type: "answer"; answer: GateAnswer }

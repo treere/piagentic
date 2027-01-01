@@ -189,11 +189,6 @@ export class Executor {
       : null;
   }
 
-  /** Backwards-compatible boolean approve (delegates to answer()). */
-  approve(runId: string, ok: boolean, text?: string): boolean {
-    return this.answer(runId, { decision: ok ? "approve" : "reject", text }).ok;
-  }
-
   /**
    * Answer a suspended run's gate. Applies the lazy timeout policy against
    * the persisted deadline, records the (redacted) feedback, and either

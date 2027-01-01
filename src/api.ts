@@ -25,7 +25,6 @@ export interface RunTaskOptions {
   configPath?: string | null;
   storePath?: string | null;
   sessionFactory: SessionFactory;
-  approve?: RunOptions["approve"];
   humanGate?: RunOptions["humanGate"];
   resume?: RunOptions["resume"];
   signal?: AbortSignal;
@@ -53,7 +52,6 @@ export async function runTaskEntry(
       pipeline,
       sessionFactory: opts.sessionFactory,
       env,
-      approve: opts.approve,
       humanGate: opts.humanGate,
       resume: opts.resume,
       signal: opts.signal,
