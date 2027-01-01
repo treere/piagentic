@@ -48,6 +48,11 @@ piagentic diff <run-id> | piagentic retry <run-id>
 # MCP control server for agents: a stateless shim over the daemon API
 piagentic mcp --server http://127.0.0.1:8765
 
+# project registry (persisted in the daemon; seeded at startup from --allowed-root scans)
+piagentic projects
+piagentic project add /path/to/repo
+piagentic project remove <project-id>
+
 # history (from the daemon)
 piagentic history --outcome FAILED --workspace myproj --since 7d
 piagentic stats --workspace myproj

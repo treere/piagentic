@@ -67,7 +67,7 @@ The system SHALL expose `DELETE /runs/{id}` accepting cancellation for active ru
 - **THEN** the service responds `202` and the run record transitions to `CANCELLED` with partial history
 
 ### Requirement: Discover projects over HTTP
-The system SHALL expose `GET /projects` returning project summaries merged from git repositories under the configured allowed roots (bounded scan) and distinct workspaces in run history, each with a stable path-hash id, config presence/source, run count, last outcome/time, and active flag.
+The system SHALL expose `GET /projects` returning project summaries from its persistent project registry, each with a stable path-hash id, config presence/source, run count, last outcome/time, and active flag. The registry SHALL be seeded once at startup from a bounded scan of the allowed roots (directories that are git repositories or carry `.piagentic` config, up to depth 3) plus distinct workspaces in run history; `POST /projects` SHALL register a validated path (`{path}` within the allowed roots, a git repository or carrying `.piagentic` config), `DELETE /projects/{id}` SHALL unregister it without touching run history, and every successful submit SHALL auto-register its workspace.
 
 #### Scenario: Client lists projects
 - **WHEN** a client calls `GET /projects`
