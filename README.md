@@ -64,11 +64,18 @@ Pipeline config: `.piagentic/pipeline.toml` / `.piagentic.toml` in the
 target repo (same schema as dev-swarm; the legacy `.devswarm/` locations
 are no longer honoured). Precedence: `--config` > named pipeline >
 `.piagentic/pipeline.toml` > `.piagentic.toml` > built-in default.
+Agents can also declare the scoped native tools `submit_task` and
+`list_recent_tasks` in `tools` (e.g. a triage agent that classifies
+feedback and queues bounded, kind-tagged child runs linked to it).
 Agents declare what they produce with `capture_as` (`plan` | `changes` |
 `review` | `none`, required) plus optional `brief` (`full` | `task`),
 `include_diff`, `risk_floor` and `build_context` flags — there is no
 agent "role": implicit agents `planner`/`coder`/`reviewer` exist as
 named defaults, and git integration is a step type (`uses = "integrate"`).
+Agents that triage incoming work can declare the scoped native tools
+`submit_task` / `list_recent_tasks` in `tools`: bounded, schema-checked
+submission of classified child runs in their own workspace (per-run cap,
+duplicate rejection, no push/worktree/cancel surface).
 
 A workspace `.env` file is loaded per run (workspace first, then cwd
 `.env`) and applied to that run's command/test steps on both the CLI
