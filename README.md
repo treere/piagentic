@@ -22,8 +22,10 @@ npm run build
 ## Usage
 
 Piagentic follows the Docker model: one daemon (`serve`) owns the run
-store, queue, workers and gates; the CLI, the MCP control server and
-the dashboard are thin clients of its HTTP API.
+store, queue, workers and gates; the CLI and the dashboard are thin
+clients of its HTTP API, and the MCP control tools are served by the
+daemon itself at `/mcp` (Streamable HTTP — point agent clients at
+`http://127.0.0.1:8765/mcp`).
 
 ```bash
 # start the daemon (owns all state; leave it running)
@@ -44,9 +46,6 @@ piagentic submit --task "..." --dir /path/to/repo --server http://127.0.0.1:8765
 piagentic watch <run-id> --server http://127.0.0.1:8765
 piagentic cancel <run-id> | piagentic answer <run-id> --decision approve
 piagentic diff <run-id> | piagentic retry <run-id>
-
-# MCP control server for agents: a stateless shim over the daemon API
-piagentic mcp --server http://127.0.0.1:8765
 
 # project registry (persisted in the daemon; seeded at startup from --allowed-root scans)
 piagentic projects
