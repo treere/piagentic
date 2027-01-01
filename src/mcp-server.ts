@@ -151,28 +151,13 @@ export function createDaemonMcpServer(opts: {
       if (!r) return text({ error: "not found" });
       const ws = r.result.workspaceDir;
       if (!git.isRepo(ws)) return text({ error: "not a git repo" });
-      const branch = r.result.integration.branch;
-      const base = r.result.integration.baseCommit || "HEAD";
-      const files = (range: string) =>
-        git
-          .diffNumstat(ws, range)
-          .map((f) => ({ path: f.path, additions: f.add, deletions: f.del }));
-      if (branch && git.branchExists(ws, branch)) {
-        const d = git.branchDiff(ws, branch, base);
-        return text({
-          files: files(`${base}...${branch}`),
-          base,
-          diff: d.patch,
-          stat: d.stat,
-          truncated: d.truncated,
-        });
-      }
-      return text({
-        files: files("HEAD"),
-        base: "HEAD",
-        diff: git.workingTreeDiff(ws, 100000),
-        truncated: false,
-      });
+      return text(
+        git.runDiff(
+          ws,
+          r.result.integration.branch,
+          r.result.integration.baseCommit,
+        ),
+      );
     },
   );
   server.tool(

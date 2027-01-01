@@ -94,7 +94,7 @@ export function workingTreeDiff(cwd: string, cap = 20000): string {
   const d = git(cwd, ["diff", "HEAD"]).stdout;
   return d.length > cap ? `${d.slice(0, cap)}\n[diff truncated]` : d;
 }
-export function branchDiff(
+function branchDiff(
   cwd: string,
   branch: string,
   baseRef = "",
@@ -107,6 +107,44 @@ export function branchDiff(
     `${baseRef || "HEAD"}...${branch}`,
   ]).stdout;
   return { stat, patch: full.slice(0, cap), truncated: full.length > cap };
+}
+export interface RunDiffPayload {
+  files: { path: string; additions: number; deletions: number }[];
+  base: string;
+  diff: string;
+  stat?: string;
+  truncated: boolean;
+}
+
+/** Diff payload for a run: integration-branch diff when the branch exists, else the working-tree diff. */
+export function runDiff(
+  cwd: string,
+  branch: string,
+  baseCommit: string,
+): RunDiffPayload {
+  const files = (range: string) =>
+    diffNumstat(cwd, range).map((f) => ({
+      path: f.path,
+      additions: f.add,
+      deletions: f.del,
+    }));
+  if (branch && branchExists(cwd, branch)) {
+    const base = baseCommit || "HEAD";
+    const d = branchDiff(cwd, branch, base);
+    return {
+      files: files(`${base}...${branch}`),
+      base,
+      diff: d.patch,
+      stat: d.stat,
+      truncated: d.truncated,
+    };
+  }
+  return {
+    files: files("HEAD"),
+    base: "HEAD",
+    diff: workingTreeDiff(cwd, 100000),
+    truncated: false,
+  };
 }
 export function stashLeftovers(cwd: string, label: string): string {
   if (isClean(cwd)) return "";

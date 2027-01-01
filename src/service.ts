@@ -680,43 +680,15 @@ export async function startService(opts: ServiceOptions): Promise<{
           const ws = rec.result.workspaceDir;
           if (!git.isRepo(ws))
             return sendJson(res, 409, { error: "not a git repo" });
-          const branch = rec.result.integration.branch;
-          const base = rec.result.integration.baseCommit || "HEAD";
-          const parseNumstat = (out: string) =>
-            out
-              .trim()
-              .split("\n")
-              .filter(Boolean)
-              .map((l) => {
-                const [a, d, p] = l.split("\t");
-                return {
-                  path: p,
-                  additions: a === "-" ? 0 : parseInt(a, 10) || 0,
-                  deletions: d === "-" ? 0 : parseInt(d, 10) || 0,
-                };
-              });
-          if (branch && git.branchExists(ws, branch)) {
-            const d = git.branchDiff(ws, branch, base);
-            const files = parseNumstat(
-              git.git(ws, ["diff", "--numstat", `${base}...${branch}`]).stdout,
-            );
-            return sendJson(res, 200, {
-              files,
-              base,
-              diff: d.patch,
-              stat: d.stat,
-              truncated: d.truncated,
-            });
-          }
-          const files = parseNumstat(
-            git.git(ws, ["diff", "--numstat", "HEAD"]).stdout,
+          return sendJson(
+            res,
+            200,
+            git.runDiff(
+              ws,
+              rec.result.integration.branch,
+              rec.result.integration.baseCommit,
+            ),
           );
-          return sendJson(res, 200, {
-            files,
-            base: "HEAD",
-            diff: git.workingTreeDiff(ws, 100000),
-            truncated: false,
-          });
         }
         if (req.method === "POST" && action === "retry") {
           const nr = executor.retry(id);
