@@ -4,15 +4,12 @@
 TBD - created by archiving change run-history. Update Purpose after archive.
 ## Requirements
 ### Requirement: Browse run history from the CLI
-The system SHALL provide a `history` command listing runs from the daemon over HTTP with filters (outcome, workspace substring, since/until, task substring) and a per-run timeline view. The CLI SHALL NOT open the store database directly.
+The system SHALL provide a `history` command listing runs from the daemon over HTTP with filters (outcome, workspace substring, since/until, task substring). Per-run detail (including the event timeline) SHALL be obtained from the single `status <run-id>` view. The CLI SHALL NOT open the store database directly.
 
 #### Scenario: User lists failed runs on a repo
 - **WHEN** a user runs history filtered by outcome FAILED and a workspace path
 - **THEN** only matching runs are listed newest-first with outcome, duration, and branch
 
-#### Scenario: User inspects one run
-- **WHEN** a user requests a single run id
-- **THEN** the CLI prints its timeline (phases, verdicts, iterations) from stored events fetched from the daemon
 
 ### Requirement: Export a post-mortem bundle
 The system SHALL provide an `export` command writing a run's full record (record + ordered events + verdicts + diff stat) as JSON (default, machine-readable) or Markdown (chronological narrative), to stdout or a file, fetched from the daemon over HTTP.
