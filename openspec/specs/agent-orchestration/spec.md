@@ -4,7 +4,7 @@
 TBD - created by archiving change pydantic-ai-dev-swarm. Update Purpose after archive.
 ## Requirements
 ### Requirement: Run a task as a bounded stateful workflow
-The system SHALL execute each task as a run that progresses through ordered steps and SHALL record the current step and outcome. Agent steps SHALL run as embedded Pi sessions (`createAgentSession`) created per role for the duration of the run. There SHALL be no heuristic fallback: when no model is resolvable through Pi's ModelRuntime, the step/run SHALL fail loudly with a configuration error instead of synthesizing results.
+The system SHALL execute each task as a run that progresses through ordered steps and SHALL record the current step and outcome. Agent steps SHALL run as embedded Pi sessions (`createAgentSession`) created per agent for the duration of the run. There SHALL be no heuristic fallback: when no model is resolvable through Pi's ModelRuntime, the step/run SHALL fail loudly with a configuration error instead of synthesizing results.
 
 #### Scenario: Successful run completes
 - **WHEN** an operator submits a valid task and target workspace with a resolvable Pi model

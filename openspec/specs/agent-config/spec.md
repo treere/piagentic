@@ -38,7 +38,7 @@ The system SHALL provide a `validate-config` CLI command that parses a config fi
 - **THEN** the scaffolded pipeline and referenced prompt files validate
 
 ### Requirement: Role-named agents may be implicit
-A step referencing `agent.<role>` where `<role>` is one of planner/coder/reviewer/integrator SHALL resolve to the built-in default agent for that role when no `[[agents]]` block defines that name. An explicit block for the same name SHALL take precedence wholesale.
+A step referencing `agent.<name>` where `<name>` is one of planner/coder/reviewer SHALL resolve to the implicit default agent for that name when no `[[agents]]` block defines it. An explicit block for the same name SHALL take precedence wholesale. Git integration is a step type (`uses = "integrate"`), not an agent.
 
 #### Scenario: Steps without agent blocks
 - **WHEN** a pipeline's steps use `agent.planner`..`agent.integrator` with no `[[agents]]` section
@@ -49,7 +49,7 @@ A step referencing `agent.<role>` where `<role>` is one of planner/coder/reviewe
 - **THEN** coder steps use that definition, not the implicit default
 
 ### Requirement: The read tool grant enables native read tools
-Planner, coder and reviewer agents SHALL receive Pi native read-only tools (read/grep/find/ls) resolved inside the workspace; the declared tool grant is advisory and role defaults decide the actual toolset.
+Agents SHALL receive Pi native read-only tools (read/grep/find/ls) as their base toolset resolved inside the workspace; write tools additionally require a declared `write` tool plus the project write gate, and a declared `command` tool grants bash.
 
 #### Scenario: Coder keeps read tools
 - **WHEN** a coder's declared tools omit `read`

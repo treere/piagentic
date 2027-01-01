@@ -11,22 +11,19 @@ Planner, coder and reviewer SHALL be Pi sessions whose structured results (plan,
 - **THEN** the step fails with an unparseable-output error and the pipeline retry/failure routing applies
 
 ### Requirement: Role responsibilities are separated
-The system SHALL constrain each agent to role-appropriate tools and responsibilities.
+The system SHALL constrain each agent to its declared tools and capture contract.
 
 #### Scenario: Reviewer evaluates without modifying code
 - **WHEN** the reviewer agent runs
 - **THEN** it can read workspace state and run reports but it SHALL NOT write source files or perform git mutations
 
-#### Scenario: Integrator is the only role that commits
-- **WHEN** a run reaches the integrate phase
-- **THEN** only the integrator performs git commit/push actions and only after a passing verification and approving review
+#### Scenario: Only the integrate step commits
+- **WHEN** a run reaches the integrate step
+- **THEN** only that step performs git commit/push actions and only after a passing verification and approving review
 
-#### Scenario: Mutation tools trigger a warning on read-only roles
-- **WHEN** a config grants `write` or `git_write` to an agent used in a review-like step
-- **THEN** loading succeeds but the run record notes the widened grant
 
 ### Requirement: Coder applies changes based on plan and feedback
-The coder SHALL apply changes by editing files directly with Pi's native `edit`/`write` tools inside the workspace. A guard extension SHALL block writes outside the workspace and anywhere inside `.git`. When the project declares `coder_check`, the coder SHALL additionally receive a `run_check` tool that runs exactly that fixed argv (output capped and secret-redacted). Structured coder output is a JSON final message (`summary`, `changed_files`); changed files are derived from git status when omitted.
+The coder SHALL apply changes by editing files directly with Pi's native `edit`/`write` tools inside the workspace. A guard extension SHALL block writes outside the workspace and anywhere inside `.git`. When the project declares `coder_check`, the coder SHALL additionally receive a `run_check` tool that runs exactly that fixed argv (output capped and secret-redacted). Structured coder output is captured via `submit_changes` (JSON final message as fallback); changed files are derived from git status when omitted.
 
 #### Scenario: Coder writes within workspace
 - **WHEN** the coder creates or edits a file inside the workspace

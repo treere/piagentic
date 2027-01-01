@@ -47,6 +47,11 @@ target repo (same schema as dev-swarm). Legacy `.devswarm/pipeline.toml`
 and `devswarm.toml` are still honoured. Precedence: `--config` >
 `.piagentic/pipeline.toml` > `.devswarm/pipeline.toml` >
 `.piagentic.toml` > `devswarm.toml` > named pipeline > built-in default.
+Agents declare what they produce with `capture_as` (`plan` | `changes` |
+`review` | `none`, required) plus optional `brief` (`full` | `task`),
+`include_diff`, `risk_floor` and `build_context` flags — there is no
+agent "role": implicit agents `planner`/`coder`/`reviewer` exist as
+named defaults, and git integration is a step type (`uses = "integrate"`).
 
 A workspace `.env` file is loaded per run (workspace first, then cwd
 `.env`) and applied to that run's command/test steps on both the CLI
