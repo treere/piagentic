@@ -21,7 +21,12 @@ import {
 } from "./config.js";
 import * as git from "./git.js";
 import { DEFAULT_RUN_CONFIG, type RunConfig } from "./models.js";
-import { computeStats, type RunRecord, RunStore } from "./store.js";
+import {
+  computeStats,
+  type RunRecord,
+  RunStore,
+  summarizeRun,
+} from "./store.js";
 import { slugify } from "./util.js";
 
 interface Args {
@@ -93,23 +98,13 @@ async function fetchJson(
   }
 }
 
-function summarize(r: RunRecord) {
-  const x = r.result;
+function cliSummary(r: RunRecord) {
+  const base = summarizeRun(r);
   return {
-    run_id: x.runId,
-    outcome: x.outcome,
-    status: r.status,
-    iterations: x.iterations,
-    task: x.task,
-    workspace: x.workspaceDir,
-    branch: x.integration.branch,
-    commit: x.integration.commit,
-    pr_url: x.integration.prUrl,
-    error: x.error,
-    started_at: x.startedAt,
-    finished_at: x.finishedAt,
-    tokens_used: x.tokensUsed,
-    pipeline_source: x.pipelineSource,
+    ...base,
+    branch: base.integration.branch,
+    commit: base.integration.commit,
+    pr_url: base.integration.prUrl,
   };
 }
 
@@ -386,7 +381,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         console.error("run not found");
         return 1;
       }
-      console.log(JSON.stringify(summarize(rec), null, 2));
+      console.log(JSON.stringify(cliSummary(rec), null, 2));
       return 0;
     }
     case "history": {
@@ -399,7 +394,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           console.error("run not found");
           return 1;
         }
-        console.log(JSON.stringify(summarize(rec), null, 2));
+        console.log(JSON.stringify(cliSummary(rec), null, 2));
         console.log("\n--- events ---");
         for (const { event } of store.listEvents(id, 0, 1000))
           console.log(

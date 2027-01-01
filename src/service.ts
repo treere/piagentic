@@ -18,7 +18,12 @@ import {
 import { Executor } from "./executor.js";
 import * as git from "./git.js";
 import { DEFAULT_RUN_CONFIG, type RunConfig } from "./models.js";
-import { type RunRecord, RunStore, type StoredRequest } from "./store.js";
+import {
+  type RunRecord,
+  RunStore,
+  type StoredRequest,
+  summarizeRun,
+} from "./store.js";
 
 export interface ServiceOptions {
   storePath: string;
@@ -127,55 +132,6 @@ function toRunConfig(body: SubmitBody): RunConfig {
   };
 }
 
-function summarize(rec: RunRecord) {
-  const r = rec.result;
-  const cfg = rec.request?.config;
-  return {
-    run_id: r.runId,
-    id: r.runId,
-    task: r.task,
-    workspace: r.workspaceDir,
-    workspace_dir: r.workspaceDir,
-    // Dashboard contract: queued/running runs report those as the outcome.
-    outcome:
-      rec.status === "queued"
-        ? "QUEUED"
-        : rec.status === "running"
-          ? "RUNNING"
-          : rec.status === "AWAITING_HUMAN"
-            ? "SUSPENDED"
-            : r.outcome,
-    status: rec.status,
-    iterations: r.iterations,
-    plan: r.plan,
-    test_report: r.testReport,
-    review: r.review,
-    integration: r.integration,
-    error: r.error,
-    warnings: r.warnings,
-    pipeline_source: r.pipelineSource,
-    started_at: r.startedAt,
-    finished_at: r.finishedAt,
-    created_at: r.startedAt,
-    tokens_used: r.tokensUsed,
-    project_id: projectIdForPath(r.workspaceDir),
-    ...(cfg
-      ? {
-          max_iterations: cfg.maxIterations,
-          max_tokens: cfg.maxTokens,
-          model: cfg.model,
-          task_kind: cfg.taskKind,
-          allow_push: cfg.allowPush,
-          open_pr: cfg.openPr,
-          worktree: cfg.worktree,
-          skip_approvals: cfg.skipApprovals,
-          pipeline_name: cfg.pipelineName,
-          base_branch: cfg.baseBranch,
-        }
-      : {}),
-  };
-}
-
 export async function startService(opts: ServiceOptions): Promise<{
   close(): Promise<void>;
   executor: Executor;
@@ -232,7 +188,8 @@ export async function startService(opts: ServiceOptions): Promise<{
     return out;
   };
   const enrich = (rec: RunRecord, qpos?: Map<string, number>) => ({
-    ...summarize(rec),
+    ...summarizeRun(rec),
+    project_id: projectIdForPath(rec.result.workspaceDir),
     current_step:
       rec.status === "running" ? currentStepFor(rec.result.runId) : null,
     awaiting_approval: (() => {
