@@ -62,7 +62,7 @@ retry_from = "implement"
 
 [[steps]]
 name = "integrate"
-uses = "agent.integrator"
+uses = "integrate"
 phase = "integrate"
 
 [done_when]
@@ -491,7 +491,7 @@ phase = "implement"
 
 [[steps]]
 name = "integrate"
-uses = "agent.integrator"
+uses = "integrate"
 phase = "integrate"
 
 [done_when]
@@ -703,5 +703,109 @@ ${ALL_FALSE}`,
     );
     expect(result.outcome).toBe("FAILED");
     expect(result.error).toContain("unknown agent 'nosuch'");
+  }, 60000);
+
+  it("custom-named agent with capture_as=changes writes and completes", async () => {
+    const repo = makeRepo();
+    const cfgPath = commitPipeline(
+      repo,
+      `
+[[agents]]
+name = "docs-writer"
+capture_as = "changes"
+brief = "task"
+tools = ["read", "write"]
+
+[[steps]]
+name = "write-docs"
+uses = "agent.docs-writer"
+phase = "implement"
+${ALL_FALSE}`,
+    );
+    const { factory, started } = scriptedFactory(() => ({
+      writes: { "NOTES.md": "notes\n" },
+      capture: { summary: "docs", changed_files: ["NOTES.md"] },
+      text: "done",
+    }));
+    const result = await runTaskEntry(
+      "Write notes",
+      repo,
+      { ...DEFAULT_RUN_CONFIG },
+      {
+        configPath: cfgPath,
+        sessionFactory: factory,
+      },
+    );
+    expect(result.outcome).toBe("DONE");
+    expect(existsSync(join(repo, "NOTES.md"))).toBe(true);
+    expect(started[0].req.role).toBe("docs-writer");
+  }, 60000);
+
+  it("risk_floor=false lets a reviewer approve a test-config change", async () => {
+    const repo = makeRepo();
+    writeFileSync(join(repo, "jest.config.js"), "module.exports = {};\n");
+    const cfgPath = commitPipeline(
+      repo,
+      `
+[[agents]]
+name = "auditor"
+capture_as = "review"
+brief = "task"
+include_diff = true
+risk_floor = false
+tools = ["read"]
+
+[[steps]]
+name = "implement"
+uses = "agent.coder"
+phase = "implement"
+
+[[steps]]
+name = "review"
+uses = "agent.auditor"
+phase = "review"
+
+[done_when]
+plan = false
+tests_passed = false
+approved = true
+committed = false
+`,
+    );
+    const { factory } = scriptedFactory(({ role }) =>
+      role === "auditor"
+        ? {
+            capture: {
+              approved: true,
+              comments: "config change is intentional",
+              requested_changes: [],
+              risk: "low",
+              risk_reason: "",
+            },
+            text: "approved",
+          }
+        : {
+            writes: {
+              "jest.config.js": "module.exports = { verbose: true };\n",
+            },
+            capture: {
+              summary: "tweak config",
+              changed_files: ["jest.config.js"],
+            },
+            text: "done",
+          },
+    );
+    const result = await runTaskEntry(
+      "Tweak jest config",
+      repo,
+      { ...DEFAULT_RUN_CONFIG },
+      {
+        configPath: cfgPath,
+        sessionFactory: factory,
+      },
+    );
+    expect(result.outcome).toBe("DONE");
+    expect(result.review?.approved).toBe(true);
+    expect(result.review?.riskSignals).toEqual([]);
   }, 60000);
 });

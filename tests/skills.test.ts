@@ -25,7 +25,7 @@ const agentToml = (mode?: string) => `
 ${mode ? `skills_mode = "${mode}"\n` : ""}
 [[agents]]
 name = "coder"
-role = "coder"
+capture_as = "changes"
 skills = ["demo"]
 [[steps]]
 name = "implement"
@@ -114,7 +114,7 @@ describe("skills wiring to sessions", () => {
 ${mode ? `skills_mode = "${mode}"\nambient_skills = true\n` : ""}
 [[agents]]
 name = "coder"
-role = "coder"
+capture_as = "changes"
 skills = ["demo"]
 
 [[steps]]

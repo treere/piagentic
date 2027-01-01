@@ -71,7 +71,7 @@ retry_from = "implement"
 
 [[steps]]
 name = "integrate"
-uses = "agent.integrator"
+uses = "integrate"
 phase = "integrate"
 
 [done_when]

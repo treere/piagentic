@@ -47,14 +47,14 @@ export interface SessionRequest {
 
 const strArr = { type: "array", items: { type: "string" } };
 
-/** Capture-tool spec per role: the model submits its structured result by calling this tool. */
-export function captureToolForRole(
-  role: string,
+/** Capture-tool spec per capture_as: the model submits its structured result by calling this tool. */
+export function captureToolSpec(
+  captureAs: string,
 ):
   | { name: string; description: string; parameters: Record<string, unknown> }
   | undefined {
-  switch (role) {
-    case "planner":
+  switch (captureAs) {
+    case "plan":
       return {
         name: "submit_plan",
         description:
@@ -73,7 +73,7 @@ export function captureToolForRole(
           required: ["summary"],
         },
       };
-    case "coder":
+    case "changes":
       return {
         name: "submit_changes",
         description:
@@ -87,7 +87,7 @@ export function captureToolForRole(
           required: ["summary"],
         },
       };
-    case "reviewer":
+    case "review":
       return {
         name: "submit_review",
         description:
@@ -142,21 +142,17 @@ export function toMcpConfig(def: {
 
 export type SessionFactory = (req: SessionRequest) => Promise<SessionLike>;
 
-export function toolsForRole(
-  role: string,
+export function toolsForAgent(
   agentTools: string[],
-  coderWriteTools: boolean,
+  writeCapable: boolean,
 ): string[] {
-  // Map agentic tool vocabulary onto Pi native tools.
-  const has = (t: string) => agentTools.includes(t);
-  const readOnly = ["read", "grep", "find", "ls"];
-  if (role === "planner" || role === "reviewer") return readOnly;
-  if (role === "coder") {
-    const tools = [...readOnly];
-    if (coderWriteTools || has("write")) tools.push("edit", "write");
-    return tools;
-  }
-  return readOnly;
+  // Declaration-driven toolset: read-only Pi tools are the safe base for
+  // every agent; write tools need a declared "write" tool plus the project
+  // write gate; a declared "command" tool grants bash.
+  const tools = ["read", "grep", "find", "ls"];
+  if (agentTools.includes("write") && writeCapable) tools.push("edit", "write");
+  if (agentTools.includes("command")) tools.push("bash");
+  return tools;
 }
 
 function extractLastText(messages: unknown[]): string {

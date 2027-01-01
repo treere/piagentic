@@ -16,7 +16,7 @@ describe("pipeline config", () => {
       `
 [[agents]]
 name = "coder"
-role = "coder"
+capture_as = "changes"
 model = "anthropic/claude-sonnet-4-5"
 tools = ["read", "write"]
 
@@ -174,23 +174,35 @@ when = '${when}'
     expect(() => validateWhen('kind == "bugffix"')).toThrow(/bugffix/);
   });
 
-  it("rejects unknown agent roles at load (tester removed as a role)", () => {
-    const withRole = (role: string) => () =>
+  it("requires a valid capture_as at load", () => {
+    const withCapture = (cap: string) => () =>
       parsePipeline(
         `
 [[agents]]
 name = "x"
-role = "${role}"
+capture_as = "${cap}"
 [[steps]]
 name = "s"
 uses = "agent.x"
 `,
         "test",
       );
-    expect(withRole("tester")).toThrow(/unknown role 'tester'/);
-    expect(withRole("wizard")).toThrow(/unknown role 'wizard'/);
-    expect(withRole("coder")).not.toThrow();
-    expect(withRole("integrator")).not.toThrow();
+    expect(withCapture("tester")).toThrow(/capture_as/);
+    expect(withCapture("wizard")).toThrow(/capture_as/);
+    expect(withCapture("changes")).not.toThrow();
+    expect(withCapture("none")).not.toThrow();
+    const missing = () =>
+      parsePipeline(
+        `
+[[agents]]
+name = "x"
+[[steps]]
+name = "s"
+uses = "agent.x"
+`,
+        "test",
+      );
+    expect(missing).toThrow(/capture_as/);
   });
 
   it("evaluates quoted when expressions against kind", () => {
@@ -253,7 +265,7 @@ ${extra}
       `
 [[agents]]
 name = "coder"
-role = "coder"
+capture_as = "changes"
 system_prompt_file = "agents/coder.md"
 skills = ["mine"]
 [[steps]]
@@ -270,7 +282,7 @@ uses = "agent.coder"
         `
 [[agents]]
 name = "coder"
-role = "coder"
+capture_as = "changes"
 skills = ["missing-skill"]
 [[steps]]
 name = "x"

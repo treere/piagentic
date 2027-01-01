@@ -570,7 +570,7 @@ export async function startService(opts: ServiceOptions): Promise<{
               config: {
                 agents: pipeline.agents.map((a) => ({
                   name: a.name,
-                  role: a.role,
+                  capture_as: a.captureAs,
                   model: a.model,
                   tools: a.tools,
                 })),

@@ -11,9 +11,9 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import type { SessionFactory, SessionLike } from "./agent-session.js";
 import {
-  captureToolForRole,
+  captureToolSpec,
   toMcpConfig,
-  toolsForRole,
+  toolsForAgent,
 } from "./agent-session.js";
 import {
   type AgentDef,
@@ -476,31 +476,52 @@ export async function runTask(
     }
 
     const agentByName = new Map(pipeline.agents.map((a) => [a.name, a]));
-    const builtins: Record<string, AgentDef> = {};
-    for (const role of ["planner", "coder", "reviewer", "integrator"]) {
-      builtins[role] = {
-        name: role,
-        role,
-        purpose: "",
-        systemPrompt: "",
-        tools:
-          role === "coder"
-            ? ["read", "write"]
-            : role === "reviewer"
-              ? ["read", "git_read"]
-              : ["read"],
-        model: null,
-        skills: [],
-        mcp: [],
-        writeTools: null,
-        reasoningEffort: "",
-      };
-    }
+    const builtinBase = {
+      purpose: "",
+      systemPrompt: "",
+      model: null,
+      skills: [],
+      mcp: [],
+      writeTools: null,
+      reasoningEffort: "",
+    };
+    const builtins: Record<string, AgentDef> = {
+      planner: {
+        ...builtinBase,
+        name: "planner",
+        tools: ["read"],
+        captureAs: "plan" as const,
+        brief: "task" as const,
+        includeDiff: false,
+        riskFloor: false,
+        buildContext: true,
+      },
+      coder: {
+        ...builtinBase,
+        name: "coder",
+        tools: ["read", "write"],
+        captureAs: "changes" as const,
+        brief: "full" as const,
+        includeDiff: false,
+        riskFloor: false,
+        buildContext: false,
+      },
+      reviewer: {
+        ...builtinBase,
+        name: "reviewer",
+        tools: ["read"],
+        captureAs: "review" as const,
+        brief: "task" as const,
+        includeDiff: true,
+        riskFloor: true,
+        buildContext: false,
+      },
+    };
     const getAgent = (name: string): AgentDef => {
       const defined = agentByName.get(name) ?? builtins[name];
       if (!defined)
         throw new Error(
-          `unknown agent '${name}': no [[agents]] block defines it and it is not a known role (planner, coder, reviewer, integrator)`,
+          `unknown agent '${name}': no [[agents]] block defines it and it is not an implicit agent (planner, coder, reviewer); for git integration use a step with uses = "integrate"`,
         );
       return defined;
     };
@@ -531,24 +552,24 @@ export async function runTask(
       });
       s = await opts.sessionFactory({
         cwd: execWs,
-        role: agent.role,
+        role: agent.name,
         name: agent.name,
         systemPrompt: system ?? "",
-        tools: toolsForRole(
-          agent.role,
+        tools: toolsForAgent(
           agent.tools,
           pipeline.project.coderWriteTools && agent.writeTools !== false,
         ),
         model: step.model ?? agent.model ?? config.model,
         thinking:
           agent.reasoningEffort || pipeline.project.reasoningEffort || "",
-        coderCheck: agent.role === "coder" ? pipeline.project.coderCheck : [],
+        coderCheck:
+          agent.captureAs === "changes" ? pipeline.project.coderCheck : [],
         skillsMode: pipeline.project.skillsMode,
         ambientSkills: pipeline.project.ambientSkills,
         skillPaths: nativeSkillPaths,
         workspaceRoot: ws,
         mcpServers,
-        captureTool: captureToolForRole(agent.role),
+        captureTool: captureToolSpec(agent.captureAs),
         onEvent: (e) => {
           const ev = (e && typeof e === "object" ? e : {}) as Record<
             string,
@@ -903,10 +924,10 @@ export async function runTask(
       step: StepDef,
     ): Promise<StepOutcome> => {
       const session = await getSession(agent, step);
-      const captureName = captureToolForRole(agent.role)?.name;
+      const captureName = captureToolSpec(agent.captureAs)?.name;
       const jsonInstruction = captureName
         ? `\n\nCall ${captureName} with your result object matching the schema above. If tool calling is unavailable, reply with ONLY that JSON object (no prose, no markdown fences). Be efficient: at most a handful of tool calls, never repeat the same call, and finish promptly.`
-        : `\n\nRespond with ONLY a JSON object (no prose, no markdown fences) matching the requested schema. Be efficient: at most a handful of tool calls, never repeat the same call, and finish with the JSON object promptly.`;
+        : `\n\nRespond with ONLY a JSON object (no prose, no markdown fences) matching the requested schema. Be efficient: at most a handful of tool calls, never repeat the same call, and finish promptly.`;
       const capturedObj = (): Record<string, unknown> | null => {
         const v = session.capturedResult?.();
         return v && typeof v === "object" && !Array.isArray(v)
@@ -922,18 +943,64 @@ export async function runTask(
             /* ignore */
           }
         });
-      let text = "";
-      if (agent.role === "planner") {
-        const kind =
-          config.taskKind === "auto" ? classifyTask(task) : config.taskKind;
-        const prompt = `Plan this task in the workspace. Task: ${task}\nSuggested kind: ${kind}\n${humanFeedback ? `Human feedback (from a suspended gate): ${humanFeedback}\n` : ""}Inspect the repo with your read tools if needed. JSON schema: {"summary": string, "kind": "${kind}", "steps": string[], "files_to_touch": string[], "verify_plan": string[]}${jsonInstruction}`;
-        await askEvacuating(prompt);
-        text = session.lastText();
-        const obj = capturedObj() ?? parseJsonObject(text);
+
+      const kind =
+        config.taskKind === "auto" ? classifyTask(task) : config.taskKind;
+      const taskBrief =
+        `Task: ${task}` +
+        (agent.captureAs === "plan" ? `\nSuggested kind: ${kind}` : "") +
+        (humanFeedback
+          ? `\nHuman feedback (from a suspended gate): ${humanFeedback}`
+          : "");
+      const briefPart = agent.brief === "full" ? buildCoderBrief() : taskBrief;
+
+      const needsDiff = agent.includeDiff || agent.riskFloor;
+      const changedNumstat =
+        needsDiff && git.isRepo(execWs) ? git.diffNumstat(execWs) : [];
+      const diffSection = agent.includeDiff
+        ? `${result.plan ? `Plan: ${result.plan.summary}\n` : ""}Test report: ${
+            result.testReport
+              ? `passed=${result.testReport.passed} exit=${result.testReport.exitCode}\n${tail(result.testReport.outputTail, 1500)}`
+              : "(no test report yet)"
+          }\nChanged files: ${changedNumstat.map((c) => c.path).join(", ")}\nDiff:\n${
+            git.isRepo(execWs) ? git.workingTreeDiff(execWs, 12000) : ""
+          }`
+        : "";
+
+      const schemaHint =
+        agent.captureAs === "plan"
+          ? `Inspect the repo with your read tools if needed. JSON schema: {"summary": string, "kind": "${kind}", "steps": string[], "files_to_touch": string[]}`
+          : agent.captureAs === "changes"
+            ? `Make the smallest complete change using your edit/write tools. Then finish with JSON: {"summary": string, "changed_files": string[]}`
+            : agent.captureAs === "review"
+              ? `JSON schema: {"approved": boolean, "comments": string, "requested_changes": string[], "risk": "low"|"medium"|"high", "risk_reason": string}`
+              : "";
+      const lead =
+        agent.captureAs === "plan"
+          ? "Plan this task in the workspace. "
+          : agent.captureAs === "review"
+            ? "Review the current change. "
+            : "";
+      const policy =
+        agent.captureAs === "review"
+          ? `\nApprove only if minimal and verified. Reject rewrites of test files and changes to test-runner configs.`
+          : "";
+      const prompt =
+        `${lead}${briefPart}` +
+        (diffSection ? `\n${diffSection}` : "") +
+        (schemaHint ? `\n${schemaHint}` : "") +
+        jsonInstruction +
+        policy;
+
+      await askEvacuating(prompt);
+      const text = session.lastText();
+      const obj = capturedObj() ?? parseJsonObject(text);
+
+      if (agent.captureAs === "plan") {
         if (!obj || typeof obj.summary !== "string")
           return {
             ok: false,
-            error: "planner returned unparseable output",
+            error: `${agent.name} returned unparseable output`,
             outputTail: cap(redactSecrets(text), 1000),
           };
         result.plan = {
@@ -956,14 +1023,12 @@ export async function runTask(
               )
             : [],
         };
-        contextPack = buildContextPack(execWs, result.plan.filesToTouch);
+        if (agent.buildContext)
+          contextPack = buildContextPack(execWs, result.plan.filesToTouch);
         return { ok: true, error: "", outputTail: "" };
       }
-      if (agent.role === "coder") {
-        const prompt = `${buildCoderBrief()}\n\nMake the smallest complete change using your edit/write tools. Then finish with JSON: {"summary": string, "changed_files": string[]}${jsonInstruction}`;
-        await askEvacuating(prompt);
-        text = session.lastText();
-        const obj = capturedObj() ?? parseJsonObject(text);
+
+      if (agent.captureAs === "changes") {
         const changed = git.isRepo(execWs)
           ? git
               .status(execWs)
@@ -981,30 +1046,22 @@ export async function runTask(
         if (!obj && changed.length === 0)
           return {
             ok: false,
-            error: "coder made no changes and returned unparseable output",
+            error: `${agent.name} made no changes and returned unparseable output`,
             outputTail: cap(redactSecrets(text), 1000),
           };
         return { ok: true, error: "", outputTail: "" };
       }
-      if (agent.role === "reviewer") {
-        const changed = git.isRepo(execWs) ? git.diffNumstat(execWs) : [];
-        const diff = git.isRepo(execWs)
-          ? git.workingTreeDiff(execWs, 12000)
-          : "";
-        const testTail = result.testReport
-          ? `passed=${result.testReport.passed} exit=${result.testReport.exitCode}\n${tail(result.testReport.outputTail, 1500)}`
-          : "(no test report yet)";
-        const prompt = `Review the current change. Task: ${task}\n${result.plan ? `Plan: ${result.plan.summary}` : ""}\nTest report: ${testTail}\nChanged files: ${changed.map((c) => c.path).join(", ")}\nDiff:\n${diff}\n\nJSON schema: {"approved": boolean, "comments": string, "requested_changes": string[], "risk": "low"|"medium"|"high", "risk_reason": string}${jsonInstruction}\nApprove only if minimal and verified. Reject rewrites of test files and changes to test-runner configs.`;
-        await askEvacuating(prompt);
-        text = session.lastText();
-        const obj = capturedObj() ?? parseJsonObject(text);
+
+      if (agent.captureAs === "review") {
         if (!obj || typeof obj.approved !== "boolean")
           return {
             ok: false,
-            error: "reviewer returned unparseable output",
+            error: `${agent.name} returned unparseable output`,
             outputTail: cap(redactSecrets(text), 1000),
           };
-        const floor = riskFloor(changed);
+        const floor = agent.riskFloor
+          ? riskFloor(changedNumstat)
+          : { risk: "low" as const, signals: [] as string[] };
         const llmRisk = (
           ["low", "medium", "high"].includes(obj.risk as string)
             ? obj.risk
@@ -1036,15 +1093,13 @@ export async function runTask(
           ok: result.review.approved,
           error: result.review.approved
             ? ""
-            : `reviewer rejected: ${result.review.comments}`,
+            : `review rejected: ${result.review.comments}`,
           outputTail: "",
         };
       }
-      return {
-        ok: false,
-        error: `unsupported agent role for LLM step: ${agent.role}`,
-        outputTail: "",
-      };
+
+      // capture_as = "none": free-form step, completion is the outcome.
+      return { ok: true, error: "", outputTail: "" };
     };
 
     const integrate = async (): Promise<StepOutcome> => {
@@ -1206,9 +1261,9 @@ export async function runTask(
           outputTail: tail(output, 2000),
         };
       }
+      if (step.uses === "integrate") return integrate();
       if (step.uses.startsWith("agent.")) {
         const agent = getAgent(step.uses.slice("agent.".length));
-        if (agent.role === "integrator") return integrate();
         return runAgentStep(agent, step);
       }
       return {

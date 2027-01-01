@@ -34,7 +34,7 @@ argv = ["node", "--input-type=module", "-e", "import {readFileSync} from 'node:f
 
 [[steps]]
 name = "integrate"
-uses = "agent.integrator"
+uses = "integrate"
 phase = "integrate"
 
 [done_when]

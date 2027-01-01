@@ -17,9 +17,10 @@ interface McpServerDef {
   cwd?: string;
   description?: string;
 }
+type CaptureAs = "plan" | "changes" | "review" | "none";
+
 export interface AgentDef {
   name: string;
-  role: string;
   purpose: string;
   systemPrompt: string;
   tools: string[];
@@ -28,6 +29,11 @@ export interface AgentDef {
   mcp: string[];
   writeTools: boolean | null;
   reasoningEffort: string;
+  captureAs: CaptureAs;
+  brief: "full" | "task";
+  includeDiff: boolean;
+  riskFloor: boolean;
+  buildContext: boolean;
 }
 export interface StepDef {
   name: string;
@@ -153,7 +159,23 @@ export function parsePipeline(
 
   const agents: AgentDef[] = ((raw.agents as unknown[]) ?? []).map((a) => {
     const r = record(a);
-    const role = str(r.role, str(r.name, "coder"));
+    const agentName = str(r.name);
+    const captureAsRaw = str(r.capture_as);
+    if (
+      captureAsRaw !== "plan" &&
+      captureAsRaw !== "changes" &&
+      captureAsRaw !== "review" &&
+      captureAsRaw !== "none"
+    )
+      throw new Error(
+        `agent '${agentName}' must declare capture_as (plan|changes|review|none), got '${captureAsRaw}'`,
+      );
+    const captureAs = captureAsRaw as CaptureAs;
+    const briefRaw = str(r.brief, captureAs === "changes" ? "full" : "task");
+    if (briefRaw !== "full" && briefRaw !== "task")
+      throw new Error(
+        `agent '${agentName}' has invalid brief '${briefRaw}' (allowed: full, task)`,
+      );
     let prompt = str(r.system_prompt);
     const file = str(r.system_prompt_file);
     if (file) prompt = inlineFile(baseDir, file) || prompt;
@@ -170,25 +192,33 @@ export function parsePipeline(
     }
     if (skillDocs.length) prompt = `${prompt}\n\n${skillDocs.join("\n\n")}`;
     return {
-      name: str(r.name),
-      role,
+      name: agentName,
       purpose: str(r.purpose),
-      systemPrompt: prompt || (DEFAULT_AGENT_SYSTEM_PROMPTS[role] ?? ""),
+      systemPrompt: prompt || (DEFAULT_AGENT_SYSTEM_PROMPTS[agentName] ?? ""),
       tools: strArr(r.tools),
       model: str(r.model) || null,
       skills: strArr(r.skills),
       mcp: strArr(r.mcp),
       writeTools: typeof r.write_tools === "boolean" ? r.write_tools : null,
       reasoningEffort: str(r.reasoning_effort),
+      captureAs,
+      brief: briefRaw as "full" | "task",
+      includeDiff:
+        typeof r.include_diff === "boolean"
+          ? r.include_diff
+          : captureAs === "review",
+      riskFloor:
+        typeof r.risk_floor === "boolean"
+          ? r.risk_floor
+          : captureAs === "review",
+      buildContext:
+        typeof r.build_context === "boolean"
+          ? r.build_context
+          : captureAs === "plan",
     };
   });
-  for (const a of agents) {
+  for (const a of agents)
     if (!a.name) throw new Error(`agent without name in ${source}`);
-    if (!["planner", "coder", "reviewer", "integrator"].includes(a.role))
-      throw new Error(
-        `agent '${a.name}' has unknown role '${a.role}' (allowed: planner, coder, reviewer, integrator)`,
-      );
-  }
 
   const steps: StepDef[] = ((raw.steps as unknown[]) ?? []).map((s) => {
     const r = record(s);

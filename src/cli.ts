@@ -154,7 +154,7 @@ function exportMarkdown(rec: RunRecord, stepHistory: string[]): string {
 }
 
 const MINIMAL_PIPELINE = `# piagentic pipeline (auto-discovered from .piagentic/pipeline.toml)
-# Built-in agents planner/coder/reviewer/integrator are used unless overridden below.
+# Implicit agents planner/coder/reviewer are used unless overridden below.
 # Declare your verification here: a command step with verify = true and your test argv.
 
 [[steps]]
@@ -185,7 +185,7 @@ retry_from = "implement"
 
 [[steps]]
 name = "integrate"
-uses = "agent.integrator"
+uses = "integrate"
 
 [done_when]
 plan = true
@@ -520,7 +520,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             source: pipeline.source,
             agents: pipeline.agents.map((a) => ({
               name: a.name,
-              role: a.role,
+              capture_as: a.captureAs,
               model: a.model,
               tools: a.tools,
             })),

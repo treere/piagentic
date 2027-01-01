@@ -85,7 +85,7 @@ args = ["echo-server.mjs"]
 
 [[agents]]
 name = "coder"
-role = "coder"
+capture_as = "changes"
 mcp = [${mcpList}]
 
 [[steps]]

@@ -1,33 +1,36 @@
 # Default pipeline: reproduces the built-in plan/implement/test/review/integrate
-# flow. Steps without `retry` are bounded by the run's max-iterations.
+# flow. Agents declare what they produce via capture_as instead of a role.
+# Steps without `retry` are bounded by the run's max-iterations.
 
 [[agents]]
 name = "planner"
-role = "planner"
+capture_as = "plan"
+build_context = true
+brief = "task"
 system_prompt = "You are a senior planner. Respond with a concise engineering plan."
 tools = ["read"]
 
 [[agents]]
 name = "coder"
-role = "coder"
+capture_as = "changes"
+brief = "full"
 system_prompt = "You are a senior engineer. Make the smallest complete code change."
 tools = ["read", "write"]
 
 [[agents]]
 name = "reviewer"
-role = "reviewer"
+capture_as = "review"
+brief = "task"
+include_diff = true
+risk_floor = true
 system_prompt = "You are a strict reviewer. Approve only verified, minimal changes."
-tools = ["read", "git_read"]
-
-[[agents]]
-name = "integrator"
-role = "integrator"
-system_prompt = "You are a careful release engineer. Commit cleanly or fail loudly."
-tools = ["read", "git_read", "git_write"]
+tools = ["read"]
 
 [[steps]]
 name = "plan"
 uses = "agent.planner"
+on_fail = "retry_step"
+retry_from = "plan"
 
 [[steps]]
 name = "implement"
@@ -52,7 +55,7 @@ retry_from = "implement"
 
 [[steps]]
 name = "integrate"
-uses = "agent.integrator"
+uses = "integrate"
 
 [done_when]
 plan = true
