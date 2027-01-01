@@ -24,7 +24,7 @@ The system SHALL execute each task as a run that progresses through ordered step
 
 #### Scenario: Configured pipeline drives execution
 - **WHEN** an operator provides a pipeline config file
-- **THEN** the orchestrator interprets its steps, per-step retries, and failure routing instead of any hardcoded sequence, while still recording step history and outcome
+- **THEN** the orchestrator interprets its steps, per-step retries, and failure routing instead of any hardcoded sequence, while still recording the outcome
 
 #### Scenario: Worktree runs execute in isolation
 - **WHEN** a run is submitted with worktree isolation

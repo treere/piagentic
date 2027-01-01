@@ -31,7 +31,7 @@ The system SHALL expose `POST /runs` accepting a task description, workspace dir
 - **THEN** each run executes its own workspace's pipeline, snapshotted at submit time
 
 ### Requirement: List and inspect runs
-The system SHALL expose `GET /runs` (newest first) and `GET /runs/{id}` returning the recorded outcome, phase, phase history, iteration count, and integration summary (branch/commit when present).
+The system SHALL expose `GET /runs` (newest first) and `GET /runs/{id}` returning the recorded outcome, phase, iteration count, and integration summary (branch/commit when present).
 
 #### Scenario: Client lists runs
 - **WHEN** a client calls `GET /runs`

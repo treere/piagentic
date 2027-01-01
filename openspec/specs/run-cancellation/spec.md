@@ -4,7 +4,7 @@
 TBD - created by archiving change ui-run-controls. Update Purpose after archive.
 ## Requirements
 ### Requirement: Cancel an active run cooperatively
-The system SHALL expose run cancellation such that an active run stops promptly at the next safe point and is recorded with outcome `CANCELLED`, preserving partial phase history and any produced artifacts.
+The system SHALL expose run cancellation such that an active run stops promptly at the next safe point and is recorded with outcome `CANCELLED`, preserving partial recorded history and any produced artifacts.
 
 #### Scenario: Operator cancels a running run
 - **WHEN** a cancel is accepted for an active run

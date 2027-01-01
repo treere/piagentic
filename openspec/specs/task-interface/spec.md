@@ -31,7 +31,7 @@ The system SHALL expose run status and final result (outcome, phase, summary, br
 
 #### Scenario: User inspects a completed run
 - **WHEN** a user requests status for a known run id
-- **THEN** the system displays the recorded outcome, phase history, and integration summary
+- **THEN** the system displays the recorded outcome and integration summary
 
 ### Requirement: Core run callable independent of transport
 The system SHALL expose a programmatic core entry (e.g. `run_task(task, workspace_dir, config)`) that returns a structured run result.
