@@ -4,17 +4,17 @@ const esc = (s) => String(typeof s === "object" && s !== null ? JSON.stringify(s
 const KINDS = ["run_started", "run_finished", "step", "step_started", "step_skipped", "step_finished", "step_failed", "agent_event", "coder_changed", "submitted", "phase", "tool_repeat", "classified", "risk_assessed", "memory_recalled", "budget_warning", "tool_call", "tool_result", "progress", "approval_requested", "approval_granted", "approval_rejected", "approval_auto", "queue_paused", "queue_resumed", "retry", "done", "failed", "cancelled", "interrupted", "result"];
 // Optional API token (password-protected LAN deploys): ?token=... on first
 // load is stored once; APIs send it as a header, EventSource as a query.
-const swarmToken = (() => {
+const authToken = (() => {
   const q = new URLSearchParams(location.search).get("token");
   if (q) localStorage.setItem("piagentic-token", q);
-  return localStorage.getItem("piagentic-token") || localStorage.getItem("swarm-token") || "";
+  return localStorage.getItem("piagentic-token") || "";
 })();
-const withToken = (u) => swarmToken ? u + (u.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(swarmToken) : u;
+const withToken = (u) => authToken ? u + (u.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(authToken) : u;
 
 const state = {
   runId: null, tab: "overview", q: "", status: "ALL",
   events: {}, diffs: {}, source: null, poller: null, timeTimer: null,
-  autoscroll: true, kindFilter: "ALL", theme: (localStorage.getItem("piagentic-theme") || localStorage.getItem("swarm-theme")) || "",
+  autoscroll: true, kindFilter: "ALL", theme: localStorage.getItem("piagentic-theme") || "",
   submitProject: null, project: null,
 };
 
@@ -33,7 +33,7 @@ async function api(path, opts) {
   let res;
   try {
     const o = { ...(opts || {}) };
-    if (swarmToken) o.headers = { ...(o.headers || {}), "X-Piagentic-Token": swarmToken };
+    if (authToken) o.headers = { ...(o.headers || {}), "X-Piagentic-Token": authToken };
     res = await fetch(path, o);
   } catch (e) {
     setConn(false);
