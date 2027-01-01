@@ -91,8 +91,6 @@ const DEFAULT_AGENT_SYSTEM_PROMPTS: Record<string, string> = {
   coder: "You are a senior engineer. Make the smallest complete code change.",
   reviewer:
     "You are a strict reviewer. Approve only verified, minimal changes.",
-  integrator:
-    "You are a careful release engineer. Commit cleanly or fail loudly.",
 };
 
 function record(v: unknown): Record<string, unknown> {
