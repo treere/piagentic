@@ -71,6 +71,18 @@ trusted from model output. Internal state types track retry attempts
 (`CheckpointInfo`), and suspended-run resumption (`ResumeState`,
 stored once under `result.suspension` together with its `GateState`).
 
+## Skills
+
+Declare packs in `.piagentic/skills/<name>/SKILL.md` and attach them per
+agent with `skills = [...]`. Delivery is project-configurable:
+`[project] skills_mode = "inline"` (default — content injected into the
+system prompt at load), `"native"` (pack paths registered with Pi's
+skill loader and loaded on demand), or `"off"` (declarations ignored).
+Ambient Pi skill discovery (`~/.pi/agent/skills`, `<repo>/.pi/skills`)
+is off unless `[project] ambient_skills = true` — factory sessions only
+ever see skills the pipeline declares, plus ambient ones you opt into.
+Missing skill files fail pipeline loading in inline/native modes.
+
 ## Human gates: suspend & resume
 
 Any step can declare `gate = true`, with optional `gate_prompt`,
