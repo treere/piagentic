@@ -23,11 +23,11 @@ The system SHALL load an ordered step list from the TOML config where each step 
 - **THEN** that step's model call uses it, overriding the agent definition's model and the run-level model
 
 #### Scenario: Project file is discovered automatically
-- **WHEN** a workspace contains `devswarm.toml` and no explicit config is given
+- **WHEN** a workspace contains `.piagentic.toml` and no explicit config is given
 - **THEN** loading resolves to the project file per the flag > project file > default precedence
 
 #### Scenario: Step model may come from a project directory step
-- **WHEN** an agent step in `.devswarm/pipeline.toml` sets `model`
+- **WHEN** an agent step in `.piagentic/pipeline.toml` sets `model`
 - **THEN** the same step-over-agent-over-run precedence applies, resolved at submit time
 
 ### Requirement: Enforce an explicit definition of done
@@ -52,10 +52,10 @@ Step definitions SHALL accept `when` (string, default empty = always run). The e
 - **THEN** config loading fails with the step name and reason
 
 ### Requirement: Named pipeline resolution
-When a pipeline name is requested, resolution SHALL look for `.devswarm/pipelines/<name>.toml` then `<name>.pipeline.toml` at the workspace root, returning source `named:<path>`. Names not matching `[A-Za-z0-9_-]+` SHALL be rejected. Unknown names SHALL fail listing the searched locations. Precedence SHALL be explicit config > named pipeline > default discovery.
+When a pipeline name is requested, resolution SHALL look for `.piagentic/pipelines/<name>.toml`, returning source `named:<path>`. Names not matching `[A-Za-z0-9_-]+` SHALL be rejected. Unknown names SHALL fail listing the searched locations. Precedence SHALL be explicit config > named pipeline > default discovery.
 
 #### Scenario: Bugfix pipeline by name
-- **WHEN** a run requests pipeline `bugfix` and `.devswarm/pipelines/bugfix.toml` exists
+- **WHEN** a run requests pipeline `bugfix` and `.piagentic/pipelines/bugfix.toml` exists
 - **THEN** that file is used and the run source is `named:<path>`
 
 #### Scenario: Unknown name fails clearly

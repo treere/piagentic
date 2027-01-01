@@ -4,18 +4,18 @@
 TBD - created by archiving change devswarm-dir-and-mcp. Update Purpose after archive.
 ## Requirements
 ### Requirement: Load project config from a directory
-The system SHALL accept a `.piagentic/` directory (containing `pipeline.toml`) as the primary project config location, and SHALL still honour the legacy `.devswarm/` directory as fallback, resolving prompt and MCP references relative to the directory actually loaded. Discovery precedence SHALL be: explicit `--config`, then `.piagentic/pipeline.toml`, then `.devswarm/pipeline.toml`, then the single-file forms `.piagentic.toml` then `devswarm.toml`, then named pipelines (looked up under `pipelines/` in either config directory), then the built-in default.
+The system SHALL accept a `.piagentic/` directory (containing `pipeline.toml`) as the project config location, resolving prompt and MCP references relative to the directory actually loaded. Legacy `.devswarm/` locations and `devswarm.toml` SHALL NOT be honoured. Discovery precedence SHALL be: explicit `--config`, then named pipelines (looked up under `.piagentic/pipelines/`), then `.piagentic/pipeline.toml`, then the single-file form `.piagentic.toml`, then the built-in default.
 
 #### Scenario: Directory config drives the run
 - **WHEN** a workspace contains `.piagentic/pipeline.toml`
 - **THEN** the run executes that pipeline with prompts loaded from its files
 
-#### Scenario: Legacy directory still loads
-- **WHEN** a workspace contains only `.devswarm/pipeline.toml`
-- **THEN** discovery still loads it, but a `.piagentic/pipeline.toml` in the same workspace wins
+#### Scenario: Legacy directory is ignored
+- **WHEN** a workspace contains only `.devswarm/pipeline.toml` (or `devswarm.toml`)
+- **THEN** discovery falls through to the built-in default pipeline
 
 #### Scenario: Missing pipeline file inside the directory
-- **WHEN** neither `.piagentic/` nor `.devswarm/` contains `pipeline.toml` and no single-file config exists
+- **WHEN** the workspace has no `.piagentic/pipeline.toml` and no single-file config exists
 - **THEN** discovery falls through to the built-in default pipeline
 
 ### Requirement: Reference prompt content from files
@@ -41,9 +41,9 @@ The system SHALL make `init` write `.piagentic/pipeline.toml` (minimal scaffold 
 - **THEN** the existing file is left untouched
 
 ### Requirement: Minimal directory layout is a single pipeline file
-A minimal `.devswarm/` setup SHALL consist of `pipeline.toml` alone; prompt files (`agents/*.md`) and skill packs remain supported when a project adds them.
+A minimal `.piagentic/` setup SHALL consist of `pipeline.toml` alone; prompt files (`agents/*.md`) and skill packs remain supported when a project adds them.
 
 #### Scenario: Minimal setup validates and runs
-- **WHEN** only `.devswarm/pipeline.toml` (minimal scaffold) exists in a repo
+- **WHEN** only `.piagentic/pipeline.toml` (minimal scaffold) exists in a repo
 - **THEN** config discovery loads it and a run executes the standard steps
 

@@ -19,11 +19,11 @@ The system SHALL provide a CLI command to start a run by specifying a task descr
 - **THEN** the CLI posts the task to the service, prints the returned run id immediately, and exits without waiting for completion
 
 #### Scenario: Project file is used without flags
-- **WHEN** a user invokes run without `--config` on a workspace containing `devswarm.toml`
+- **WHEN** a user invokes run without `--config` on a workspace containing `.piagentic.toml`
 - **THEN** the run executes the project file's pipeline
 
 #### Scenario: Explicit config overrides discovery
-- **WHEN** a user invokes run with `--config` on a workspace containing `devswarm.toml`
+- **WHEN** a user invokes run with `--config` on a workspace containing `.piagentic.toml`
 - **THEN** the run executes the explicit file, ignoring the project file
 
 ### Requirement: Inspect run status and result
@@ -48,14 +48,14 @@ The system SHALL provide a CLI watch command that streams a service run's events
 - **THEN** the CLI prints phase transitions and verdicts live and exits with status 0 on DONE and non-zero on FAILED
 
 ### Requirement: Scaffold a project config with init
-The system SHALL provide an `init` command writing a commented starter `devswarm.toml` into a workspace, refusing to overwrite without `--force`.
+The system SHALL provide an `init` command writing a commented starter `.piagentic/pipeline.toml` into a workspace, refusing to overwrite without `--force`.
 
 #### Scenario: User initializes a project
-- **WHEN** a user runs init on a workspace without `devswarm.toml`
+- **WHEN** a user runs init on a workspace without existing project config
 - **THEN** the starter file is created and passes validation
 
 #### Scenario: Init protects existing files
-- **WHEN** a user runs init on a workspace that already has `devswarm.toml` without `--force`
+- **WHEN** a user runs init on a workspace that already has `.piagentic/pipeline.toml` without `--force`
 - **THEN** the command fails without modifying the file
 
 ### Requirement: Foreground CLI runs prompt at gates
@@ -77,7 +77,7 @@ The system SHALL provide an `mcp` subcommand accepting `--server URL` (daemon ba
 - **THEN** the MCP tools it serves read and submit runs on the daemon at that URL
 
 ### Requirement: Non-loopback serve requires a token
-The `serve` command SHALL refuse a non-loopback `--host` unless `DEV_SWARM_TOKEN` is set. Loopback binds are unchanged. `--workers` SHALL size the executor pool.
+The `serve` command SHALL refuse a non-loopback `--host` unless `PIAGENTIC_TOKEN` is set. Loopback binds are unchanged. `--workers` SHALL size the executor pool.
 
 #### Scenario: LAN bind without token
 - **WHEN** an operator runs serve with `--host 0.0.0.0` and no token env
@@ -91,14 +91,14 @@ The `serve` command SHALL refuse a non-loopback `--host` unless `DEV_SWARM_TOKEN
 - **THEN** the run's routing uses bugfix even if classified otherwise
 
 ### Requirement: Init scaffolds a minimal setup in the current directory by default
-The `init` command SHALL target the current directory when `--dir` is omitted, and SHALL write a minimal `.devswarm/pipeline.toml` (standard steps, verify command, done_when, guidance comments) without prompt or skill files. `--full` SHALL reproduce the previous verbose scaffold. Existing overwrite refusals (`--force` required) and workspace validation SHALL be unchanged.
+The `init` command SHALL target the current directory when `--dir` is omitted, and SHALL write a minimal `.piagentic/pipeline.toml` (standard steps, verify command, done_when, guidance comments) without prompt or skill files. `--full` SHALL reproduce the previous verbose scaffold. Existing overwrite refusals (`--force` required) and workspace validation SHALL be unchanged.
 
 #### Scenario: Fresh repo onboarding
 - **WHEN** an operator runs `dev-swarm init` inside a git repository with no config
-- **THEN** a minimal valid `.devswarm/pipeline.toml` appears and no other files are created
+- **THEN** a minimal valid `.piagentic/pipeline.toml` appears and no other files are created
 
 #### Scenario: Refuses to clobber
-- **WHEN** init runs where `.devswarm/` or `devswarm.toml` already exists without `--force`
+- **WHEN** init runs where `.piagentic/` or `.piagentic.toml` already exists without `--force`
 - **THEN** it exits non-zero and leaves the existing config untouched
 
 #### Scenario: Verbose scaffold on request

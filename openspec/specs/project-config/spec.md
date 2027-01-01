@@ -4,7 +4,7 @@
 TBD - created by archiving change project-config. Update Purpose after archive.
 ## Requirements
 ### Requirement: Declare the pipeline inside the project
-The system SHALL look for project configuration in the workspace root — a `.piagentic/` directory first, then `.piagentic.toml`, with legacy `.devswarm/` and `devswarm.toml` still honoured as fallbacks — and use it as that project's pipeline and agent configuration when no explicit `--config` is given. The workspace `.env` (precedence: workspace `.env` > cwd `.env`, real process env always wins per-key) SHALL be applied scoped to that run's command and test steps only, on both the CLI and service paths; it SHALL never leak into other runs of the same service process, and `process.env` SHALL NOT be mutated (model credentials remain owned by the Pi auth store / service process environment).
+The system SHALL look for project configuration in the workspace root — a `.piagentic/` directory first, then `.piagentic.toml` (legacy `.devswarm/` locations are not honoured) — and use it as that project's pipeline and agent configuration when no explicit `--config` is given. The workspace `.env` (precedence: workspace `.env` > cwd `.env`, real process env always wins per-key) SHALL be applied scoped to that run's command and test steps only, on both the CLI and service paths; it SHALL never leak into other runs of the same service process, and `process.env` SHALL NOT be mutated (model credentials remain owned by the Pi auth store / service process environment).
 
 #### Scenario: Project file drives the run
 - **WHEN** a workspace contains a valid project pipeline file and no explicit config is provided
@@ -27,7 +27,7 @@ The system SHALL look for project configuration in the workspace root — a `.pi
 - **THEN** each run's command steps observe its own workspace value, a variable present in the real process environment wins over both files, and the process env is unchanged afterwards
 
 ### Requirement: Scaffold a project config with init
-The system SHALL provide `dev-swarm init --dir REPO` writing a commented starter `.devswarm/` directory (pipeline mirroring the default flow plus one prompt file per agent), refusing to overwrite existing project config unless `--force` is given.
+The system SHALL provide `piagentic init --dir REPO` writing a commented starter `.piagentic/` directory (pipeline mirroring the default flow plus one prompt file per agent), refusing to overwrite existing project config unless `--force` is given.
 
 #### Scenario: Init creates the starter file
 - **WHEN** a user runs init on a workspace without project config

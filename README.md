@@ -55,10 +55,9 @@ piagentic validate-config .piagentic
 ```
 
 Pipeline config: `.piagentic/pipeline.toml` / `.piagentic.toml` in the
-target repo (same schema as dev-swarm). Legacy `.devswarm/pipeline.toml`
-and `devswarm.toml` are still honoured. Precedence: `--config` >
-`.piagentic/pipeline.toml` > `.devswarm/pipeline.toml` >
-`.piagentic.toml` > `devswarm.toml` > named pipeline > built-in default.
+target repo (same schema as dev-swarm; the legacy `.devswarm/` locations
+are no longer honoured). Precedence: `--config` > named pipeline >
+`.piagentic/pipeline.toml` > `.piagentic.toml` > built-in default.
 Agents declare what they produce with `capture_as` (`plan` | `changes` |
 `review` | `none`, required) plus optional `brief` (`full` | `task`),
 `include_diff`, `risk_floor` and `build_context` flags — there is no

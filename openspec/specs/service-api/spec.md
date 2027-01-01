@@ -19,7 +19,7 @@ The system SHALL expose `POST /runs` accepting a task description, workspace dir
 - **THEN** the service responds `422` with a clear error and starts nothing
 
 #### Scenario: Invalid project config is rejected
-- **WHEN** the target workspace contains an unparseable or invalid `devswarm.toml`
+- **WHEN** the target workspace contains an unparseable or invalid `.piagentic.toml`
 - **THEN** the service responds `422` naming the file and the reason, and starts nothing
 
 #### Scenario: Busy workspace queues instead of rejecting
@@ -27,7 +27,7 @@ The system SHALL expose `POST /runs` accepting a task description, workspace dir
 - **THEN** the service responds `202`, the new run waits `QUEUED` behind the active one, and the response includes its queue position
 
 #### Scenario: Pipeline resolves per submit from the workspace
-- **WHEN** two submits target workspaces with different `devswarm.toml` files
+- **WHEN** two submits target workspaces with different `.piagentic.toml` files
 - **THEN** each run executes its own workspace's pipeline, snapshotted at submit time
 
 ### Requirement: List and inspect runs
@@ -122,7 +122,7 @@ The service SHALL provide `POST /runs/{id}/answer` accepting a `decision` (`appr
 - **THEN** the retry also auto-approves gates
 
 ### Requirement: API routes can require a shared token
-When a token is configured (`DEV_SWARM_TOKEN` env or `create_app(auth_token=...)`), API routes SHALL reject requests without a matching `X-DevSwarm-Token` header (or `?token=` for event streams). Static UI files remain reachable without it.
+When a token is configured (`PIAGENTIC_TOKEN` env or `--token`), API routes SHALL reject requests without a matching `x-piagentic-token` header (or `?token=` for event streams). Static UI files remain reachable without it.
 
 #### Scenario: Unauthenticated API call
 - **WHEN** a token is configured and a client calls an API route without it
@@ -161,7 +161,7 @@ The service SHALL expose `GET /health` returning status, version, and active-run
 - **THEN** the run executes that pipeline file and records source `named:<path>`
 
 ### Requirement: Project payloads list available named pipelines
-Project summaries SHALL include `pipelines`: the sorted names of named pipeline files discoverable in that workspace (`.piagentic/pipelines/*.toml` and legacy `.devswarm/pipelines/*.toml` stems), so clients can populate a picker without extra requests.
+Project summaries SHALL include `pipelines`: the sorted names of named pipeline files discoverable in that workspace (`.piagentic/pipelines/*.toml` stems), so clients can populate a picker without extra requests.
 
 #### Scenario: Dashboard picker data
 - **WHEN** a client fetches `GET /projects` for a repo with `.piagentic/pipelines/bugfix.toml`
