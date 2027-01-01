@@ -43,6 +43,8 @@ function projectPathForId(
   id: string,
   allowedRoots: string[],
 ): string | null {
+  for (const p of store.listProjectPaths())
+    if (projectIdForPath(p) === id) return p;
   for (const r of store.listRuns(undefined, 10000)) {
     if (projectIdForPath(r.result.workspaceDir) === id)
       return r.result.workspaceDir;
@@ -53,11 +55,19 @@ function projectPathForId(
   }
   return null;
 }
-function discoverProjects(root: string, depth = 2): string[] {
+function isProjectDir(d: string): boolean {
+  return (
+    existsSync(join(d, ".git")) ||
+    existsSync(join(d, CONFIG_DIR, "pipeline.toml")) ||
+    existsSync(join(d, CONFIG_FILE))
+  );
+}
+
+function discoverProjects(root: string, depth = 3): string[] {
   const out: string[] = [];
   if (!existsSync(root)) return out;
   const walk = (d: string, level: number) => {
-    if (existsSync(join(d, ".git"))) {
+    if (isProjectDir(d)) {
       out.push(resolve(d));
       return;
     }
@@ -155,6 +165,12 @@ export async function startService(opts: ServiceOptions): Promise<{
     (await import("./agent-session.js")).piSessionFactory;
   const executor = new Executor(store, factory, opts.workers, opts.configPath);
   executor.restoreQueue();
+  // Seed the project registry once at startup: allowed-root scan plus
+  // every workspace already present in run history.
+  for (const root of opts.allowedRoots)
+    for (const p of discoverProjects(root)) store.registerProject(p);
+  for (const r of store.listRuns(undefined, 10000))
+    store.registerProject(r.result.workspaceDir);
 
   const uiDir = join(dirname(fileURLToPath(import.meta.url)), "ui");
   const terminal = new Set(["DONE", "FAILED", "CANCELLED", "INTERRUPTED"]);
@@ -336,6 +352,7 @@ export async function startService(opts: ServiceOptions): Promise<{
           configPath,
         };
         const rec = executor.submit(stored);
+        store.registerProject(absWs);
         return sendJson(res, 202, {
           run_id: rec.result.runId,
           id: rec.result.runId,
@@ -427,76 +444,93 @@ export async function startService(opts: ServiceOptions): Promise<{
       }
 
       if (req.method === "GET" && path === "/projects") {
-        const seen = new Map<string, string>();
-        for (const r of store.listRuns(undefined, 10000))
-          seen.set(
-            projectIdForPath(r.result.workspaceDir),
-            r.result.workspaceDir,
-          );
-        for (const root of opts.allowedRoots)
-          for (const p of discoverProjects(root))
-            seen.set(projectIdForPath(p), p);
-        const projects = [...seen.entries()]
-          .map(([id, p]) => {
-            const recs = store.listRuns(p, 10000);
-            const last = recs[0]?.result;
-            let cfgInfo: {
-              has_config: boolean;
-              config_source: string;
-              worktree_supported: boolean;
-              worktree_default: boolean;
-              base_branch: string;
-              pipelines: string[];
-            } = {
-              has_config: false,
-              config_source: "default",
-              worktree_supported: true,
-              worktree_default: false,
-              base_branch: "",
-              pipelines: [],
+        const projects = store.listProjectPaths().map((p) => {
+          const id = projectIdForPath(p);
+          const recs = store.listRuns(p, 10000);
+          const last = recs[0]?.result;
+          let cfgInfo: {
+            has_config: boolean;
+            config_source: string;
+            worktree_supported: boolean;
+            worktree_default: boolean;
+            base_branch: string;
+            pipelines: string[];
+          } = {
+            has_config: false,
+            config_source: "default",
+            worktree_supported: true,
+            worktree_default: false,
+            base_branch: "",
+            pipelines: [],
+          };
+          try {
+            const pipeline = resolvePipeline(p, opts.configPath);
+            cfgInfo = {
+              has_config: pipeline.source !== "default",
+              config_source: pipeline.source,
+              worktree_supported: pipeline.project.worktreeSupported,
+              worktree_default: pipeline.project.worktreeDefault,
+              base_branch: pipeline.project.baseBranch,
+              pipelines: listNamedPipelines(p),
             };
-            try {
-              const pipeline = resolvePipeline(p, opts.configPath);
-              cfgInfo = {
-                has_config: pipeline.source !== "default",
-                config_source: pipeline.source,
-                worktree_supported: pipeline.project.worktreeSupported,
-                worktree_default: pipeline.project.worktreeDefault,
-                base_branch: pipeline.project.baseBranch,
-                pipelines: listNamedPipelines(p),
-              };
-            } catch {
-              /* keep defaults */
-            }
-            return {
-              id,
-              path: p,
-              name: p.split("/").pop(),
-              active: recs.some(
-                (r) => r.status === "running" || r.status === "queued",
-              ),
-              last_outcome: last
-                ? recs[0].status === "queued"
-                  ? "QUEUED"
-                  : recs[0].status === "running"
-                    ? "RUNNING"
-                    : last.outcome
-                : null,
-              missing: !existsSync(p),
-              runs: recs.length,
-              run_count: recs.length,
-              tokens: store
-                .stepTokenTotals(p)
-                .reduce((a, r) => a + r.input + r.output, 0),
-              last_at: last?.startedAt ?? null,
-              last_activity: last?.startedAt ?? null,
-              ...cfgInfo,
-            };
-          })
-          .sort((a, b) =>
-            String(b.last_at ?? "").localeCompare(String(a.last_at ?? "")),
-          );
+          } catch {
+            /* keep defaults */
+          }
+          return {
+            id,
+            path: p,
+            name: p.split("/").pop(),
+            active: recs.some(
+              (r) => r.status === "running" || r.status === "queued",
+            ),
+            last_outcome: last
+              ? recs[0].status === "queued"
+                ? "QUEUED"
+                : recs[0].status === "running"
+                  ? "RUNNING"
+                  : last.outcome
+              : null,
+            missing: !existsSync(p),
+            runs: recs.length,
+            run_count: recs.length,
+            tokens: store
+              .stepTokenTotals(p)
+              .reduce((a, r) => a + r.input + r.output, 0),
+            last_at: last?.startedAt ?? null,
+            last_activity: last?.startedAt ?? null,
+            ...cfgInfo,
+          };
+        });
+        projects.sort((a, b) =>
+          String(b.last_at ?? "").localeCompare(String(a.last_at ?? "")),
+        );
         return sendJson(res, 200, projects);
+      }
+
+      if (req.method === "POST" && path === "/projects") {
+        const body = await readBody(req).catch(
+          () => ({}) as Record<string, unknown>,
+        );
+        const raw = String(body.path ?? body.dir ?? body.workspace ?? "");
+        if (!raw) return sendJson(res, 422, { error: "path is required" });
+        const p = resolve(raw);
+        if (!existsSync(p))
+          return sendJson(res, 422, { error: `project path not found: ${p}` });
+        if (!checkAllowed(p))
+          return sendJson(res, 422, {
+            error: `workspace outside allowed roots: ${p}`,
+          });
+        if (!isProjectDir(p))
+          return sendJson(res, 422, {
+            error: `not a git repo and no .piagentic config: ${p}`,
+          });
+        store.registerProject(p);
+        return sendJson(res, 200, {
+          ok: true,
+          id: projectIdForPath(p),
+          path: p,
+          name: p.split("/").pop(),
+        });
       }
 
       const projectMatch = path.match(/^\/projects\/([^/]+)(?:\/(config))?$/);
@@ -506,6 +540,11 @@ export async function startService(opts: ServiceOptions): Promise<{
           projectPathForId(store, pid, opts.allowedRoots) ??
           (existsSync(pid) ? pid : null);
         if (!p) return sendJson(res, 404, { error: "project not found" });
+        if (req.method === "DELETE" && !projectMatch[2]) {
+          if (!store.unregisterProject(p))
+            return sendJson(res, 404, { error: "project not found" });
+          return sendJson(res, 200, { ok: true, id: pid, path: p });
+        }
         if (path.endsWith("/config")) {
           let cfgInfo: unknown = null;
           try {

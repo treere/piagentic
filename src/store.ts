@@ -110,10 +110,36 @@ export class RunStore {
       );
       CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id, id);
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE IF NOT EXISTS projects (
+        path TEXT PRIMARY KEY, registered_at TEXT NOT NULL
+      );
     `);
   }
   close(): void {
     this.db.close();
+  }
+
+  /** Add a workspace to the daemon's project registry (idempotent). */
+  registerProject(path: string): void {
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO projects(path, registered_at) VALUES (?, ?)",
+      )
+      .run(path, new Date().toISOString());
+  }
+
+  /** All registered project paths, sorted. */
+  listProjectPaths(): string[] {
+    const rows = this.db
+      .prepare("SELECT path FROM projects ORDER BY path")
+      .all() as { path: string }[];
+    return rows.map((r) => r.path);
+  }
+
+  /** Remove a project from the registry (run history is untouched). */
+  unregisterProject(path: string): boolean {
+    const r = this.db.prepare("DELETE FROM projects WHERE path = ?").run(path);
+    return Number(r.changes) > 0;
   }
 
   upsertRun(rec: RunRecord): void {

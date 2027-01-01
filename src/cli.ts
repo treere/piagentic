@@ -729,6 +729,42 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       console.log(JSON.stringify(aBody));
       return aStatus === 200 ? 0 : 1;
     }
+    case "projects": {
+      const { status, body } = await fetchJson(`${daemonBase()}/projects`);
+      if (status !== 200) {
+        console.error(JSON.stringify(body));
+        return 1;
+      }
+      console.log(JSON.stringify(body, null, 2));
+      return 0;
+    }
+    case "project": {
+      const sub = args._[1];
+      if (sub === "add") {
+        const target = args._[2] || get(args, "dir", ".");
+        const { status, body } = await fetchJson(`${daemonBase()}/projects`, {
+          method: "POST",
+          body: JSON.stringify({ path: resolve(target) }),
+        });
+        console.log(JSON.stringify(body));
+        return status < 300 ? 0 : 1;
+      }
+      if (sub === "remove") {
+        const id = args._[2];
+        if (!id) {
+          console.error("usage: project remove <project-id>");
+          return 2;
+        }
+        const { status, body } = await fetchJson(
+          `${daemonBase()}/projects/${id}`,
+          { method: "DELETE" },
+        );
+        console.log(JSON.stringify(body));
+        return status < 300 ? 0 : 1;
+      }
+      console.error("usage: project add <path> | project remove <project-id>");
+      return 2;
+    }
     case "config": {
       const dir = resolve(get(args, "dir", "."));
       const pipeline = resolvePipeline(dir, get(args, "config") || null);
@@ -865,6 +901,9 @@ Usage (run-related commands talk to the daemon; start it with \`piagentic serve\
   piagentic stats [--workspace path] [--server URL]
   piagentic prune --older-than 90d [--yes] [--server URL]
   piagentic queue [--server URL] [--resume] | queue promote <run-id>
+  piagentic projects [--server URL]
+  piagentic project add <path> [--server URL]
+  piagentic project remove <project-id> [--server URL]
   piagentic config --dir ./repo [--raw]
   piagentic init [--dir ./repo] [--full]
   piagentic validate-config <file-or-dir>

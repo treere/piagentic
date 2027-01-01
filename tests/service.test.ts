@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type ServiceOptions, startService } from "../src/service.js";
@@ -310,6 +311,108 @@ committed = false
       runOutcome(run_id).then((s) => (s === "DONE" ? true : undefined)),
     );
     expect(existsSync(join(repo, "alt.txt"))).toBe(true);
+  }, 60000);
+
+  it("project registry: explicit register/unregister with validation", async () => {
+    const sub = join(repo, "subproj");
+    mkdirSync(join(sub, ".piagentic"), { recursive: true });
+    writeFileSync(
+      join(sub, ".piagentic", "pipeline.toml"),
+      `[[steps]]\nname = "only"\nuses = "command"\nargv = ["true"]\n`,
+    );
+    const reg = await fetch(`${base}/projects`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: sub }),
+    });
+    expect(reg.status).toBe(200);
+    const regBody = (await reg.json()) as { id: string; path: string };
+    expect(regBody.path).toBe(sub);
+
+    const listed = await getJson("/projects");
+    expect((listed.body as any[]).some((pr) => pr.path === sub)).toBe(true);
+
+    const del = await fetch(`${base}/projects/${regBody.id}`, {
+      method: "DELETE",
+    });
+    expect(del.status).toBe(200);
+    const after = await getJson("/projects");
+    expect((after.body as any[]).some((pr) => pr.path === sub)).toBe(false);
+    const delAgain = await fetch(`${base}/projects/${regBody.id}`, {
+      method: "DELETE",
+    });
+    expect(delAgain.status).toBe(404);
+
+    const missing = await fetch(`${base}/projects`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: "/nonexistent-piagentic-xyz" }),
+    });
+    expect(missing.status).toBe(422);
+
+    const plain = join(repo, "plaindir");
+    mkdirSync(plain, { recursive: true });
+    const notProject = await fetch(`${base}/projects`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: plain }),
+    });
+    expect(notProject.status).toBe(422);
+  }, 60000);
+
+  it("project registry: submit auto-registers a workspace created after startup", async () => {
+    const subws = join(repo, "subws");
+    mkdirSync(subws, { recursive: true });
+    const g = (...a: string[]) =>
+      spawnSync("git", a, { cwd: subws, encoding: "utf8" });
+    g("init", "-b", "main");
+    g("config", "user.email", "t@example.com");
+    g("config", "user.name", "Tester");
+    writeFileSync(join(subws, "README.md"), "# sub\n");
+    g("add", "-A");
+    g("commit", "-m", "init");
+
+    const before = await getJson("/projects");
+    expect((before.body as any[]).some((pr) => pr.path === subws)).toBe(false);
+
+    const id = await submit("good task", subws);
+    await waitFor(() =>
+      runOutcome(id).then((st) => (st === "DONE" ? true : undefined)),
+    );
+
+    const after = await getJson("/projects");
+    expect((after.body as any[]).some((pr) => pr.path === subws)).toBe(true);
+  }, 60000);
+
+  it("project registry: startup seeding finds nested git and config-only projects", async () => {
+    const root = mkdtempSync(join(tmpdir(), "piagentic-seed-"));
+    const gitProj = join(root, "a", "b", "gitproj");
+    mkdirSync(join(gitProj, ".git"), { recursive: true });
+    const cfgProj = join(root, "x", "y", "cfgproj");
+    mkdirSync(join(cfgProj, ".piagentic"), { recursive: true });
+    writeFileSync(
+      join(cfgProj, ".piagentic", "pipeline.toml"),
+      `[[steps]]\nname = "only"\nuses = "command"\nargv = ["true"]\n`,
+    );
+    const svc2 = await startService({
+      storePath: join(root, "seed.db"),
+      port: 0,
+      host: "127.0.0.1",
+      workers: 1,
+      token: null,
+      allowedRoots: [root],
+      configPath: null,
+      sessionFactory: factory,
+    });
+    try {
+      const r = await fetch(`http://127.0.0.1:${svc2.port}/projects`);
+      const body = (await r.json()) as { path: string }[];
+      const paths = body.map((pr) => pr.path);
+      expect(paths).toContain(gitProj);
+      expect(paths).toContain(cfgProj);
+    } finally {
+      await svc2.close();
+    }
   }, 60000);
 
   it("stats endpoint aggregates runs and scopes by workspace", async () => {
