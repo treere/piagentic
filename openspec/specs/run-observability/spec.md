@@ -7,8 +7,8 @@ TBD - created by archiving change pydantic-ai-dev-swarm. Update Purpose after ar
 The system SHALL record structured events for state transitions, agent verdicts, and final run outcome.
 
 #### Scenario: State transition is logged
-- **WHEN** the orchestrator moves between phases
-- **THEN** an event is emitted containing run id, from/to phase, and timestamp
+- **WHEN** the orchestrator starts a step
+- **THEN** an event is emitted containing run id, step, and timestamp
 
 #### Scenario: Agent step records model and duration
 - **WHEN** an agent step completes
