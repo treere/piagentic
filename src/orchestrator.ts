@@ -95,14 +95,6 @@ interface Attempt {
   outputTail: string;
 }
 
-const PHASE_BY_ROLE: Record<string, string> = {
-  planner: "plan",
-  coder: "implement",
-  tester: "test",
-  reviewer: "review",
-  integrator: "integrate",
-};
-
 function emit(
   opts: RunOptions,
   result: RunResult,
@@ -1286,10 +1278,7 @@ export async function runTask(
         idx++;
         continue;
       }
-      const phase =
-        step.phase ||
-        PHASE_BY_ROLE[getAgent(step.uses.replace("agent.", "")).role] ||
-        step.name;
+      const phase = step.phase || step.name;
       result.phaseHistory.push(phase);
       const stepAgentName = step.uses.startsWith("agent.")
         ? step.uses.slice("agent.".length)

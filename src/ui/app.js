@@ -1,7 +1,7 @@
 /* piagentic dashboard. Vanilla JS, no dependencies. API: GET /runs, /runs/:id, /runs/:id/events, /runs/:id/diff, POST /runs, /runs/:id/retry, DELETE /runs/:id. */
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(typeof s === "object" && s !== null ? JSON.stringify(s).slice(0, 500) : s ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
-const KINDS = ["run_started", "run_finished", "step", "step_started", "step_skipped", "step_finished", "step_failed", "agent_event", "coder_changed", "submitted", "phase", "tool_repeat", "classified", "risk_assessed", "memory_recalled", "budget_warning", "tool_call", "tool_result", "progress", "approval_requested", "approval_granted", "approval_rejected", "approval_auto", "queue_paused", "queue_resumed", "retry", "done", "failed", "cancelled", "interrupted", "result"];
+const KINDS = ["run_started", "run_resumed", "run_suspended", "run_finished", "step_started", "step", "step_skipped", "agent_event", "progress", "coder_changed", "gate_requested", "approval_granted", "approval_rejected", "approval_auto", "approval_timeout", "revise", "retry", "done", "failed", "cancelled"];
 // Optional API token (password-protected LAN deploys): ?token=... on first
 // load is stored once; APIs send it as a header, EventSource as a query.
 const authToken = (() => {
