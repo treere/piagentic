@@ -26,7 +26,7 @@ The system SHALL display one row per run with task, outcome pill, current step, 
 - **THEN** only matching runs are shown, live updates keep applying
 
 ### Requirement: Run detail shows timeline and outcome
-The system SHALL provide a run detail view reachable by URL with a header card (task, status pill, duration, workspace linking to its project when known, pipeline source, branch/commit with copy), a step stepper derived from step events, and tabs for Overview (plan/test/review verdicts, warnings), live Events (autoscroll, kind filter), and Diff.
+The system SHALL provide a run detail view reachable by URL with a header card (task, status pill, duration, workspace linking to its project when known, pipeline source, branch/commit with copy), and tabs for Overview (plan/test/review verdicts, warnings), live Events (autoscroll, kind filter), and Diff.
 
 #### Scenario: User opens a finished run
 - **WHEN** a user selects a run with outcome DONE
@@ -41,11 +41,11 @@ The system SHALL provide a run detail view reachable by URL with a header card (
 - **THEN** the project view for that workspace opens
 
 ### Requirement: Pipeline-agnostic run visualization
-The dashboard SHALL derive the run stepper and step pills from actual step events (step_started, step, step_skipped) with per-step last-state (done/failed/skipped/current). Overview Plan/Test/Review cards SHALL render only when the corresponding data exists on the run. Command-step pills SHALL include the step argv when known.
+The dashboard SHALL derive the step pills from actual step events (step_started, step, step_skipped) with per-step last-state (done/failed/skipped/current). Overview Plan/Test/Review cards SHALL render only when the corresponding data exists on the run. Command-step pills SHALL include the step argv when known.
 
 #### Scenario: Custom pipeline run
 - **WHEN** a run executes steps author-specs, verify-author (command) and checkpoint
-- **THEN** the stepper lists those step names in execution order with truthful states, and no empty Plan/Test/Review cards are shown
+- **THEN** the step pills list those steps in execution order with truthful states, and no empty Plan/Test/Review cards are shown
 
 
 ### Requirement: Live events without a client kind registry
