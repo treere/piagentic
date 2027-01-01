@@ -277,7 +277,7 @@ export class Executor {
       try {
         const pipeline = resolvePipeline(
           ws,
-          this.defaultConfigPath ?? rec.request.configPath,
+          rec.request.configPath ?? this.defaultConfigPath,
           rec.request.config.pipelineName,
         );
         const byName = gate.reviseFrom
@@ -362,7 +362,7 @@ export class Executor {
     try {
       const { pipeline, env } = prepareRun(
         req.workspaceDir,
-        this.defaultConfigPath ?? req.configPath,
+        req.configPath ?? this.defaultConfigPath,
         req.config.pipelineName,
       );
       const result = await runTask(req.task, req.workspaceDir, req.config, {

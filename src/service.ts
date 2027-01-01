@@ -98,6 +98,7 @@ interface SubmitBody {
   model?: string | null;
   base_branch?: string;
   pipeline_name?: string;
+  config_path?: string;
   task_kind?: RunConfig["taskKind"];
   skip_approvals?: boolean;
 }
@@ -316,9 +317,12 @@ export async function startService(opts: ServiceOptions): Promise<{
           });
         // busy check: any queued/running run for this workspace that is active (worktree mode may parallelize -> only reject in-place)
         const cfg = toRunConfig(body);
+        const configPath = body.config_path
+          ? resolve(body.config_path)
+          : opts.configPath;
         let pipeline: ReturnType<typeof resolvePipeline>;
         try {
-          pipeline = resolvePipeline(absWs, opts.configPath, cfg.pipelineName);
+          pipeline = resolvePipeline(absWs, configPath, cfg.pipelineName);
         } catch (e) {
           return sendJson(res, 422, { error: (e as Error).message });
         }
@@ -331,7 +335,7 @@ export async function startService(opts: ServiceOptions): Promise<{
           task: body.task,
           workspaceDir: absWs,
           config: cfg,
-          configPath: opts.configPath,
+          configPath,
         };
         const rec = executor.submit(stored);
         return sendJson(res, 202, {

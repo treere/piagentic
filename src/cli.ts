@@ -352,7 +352,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const base = daemonBase();
       const { status, body: resp } = await fetchJson(`${base}/runs`, {
         method: "POST",
-        body: JSON.stringify({ task, dir, config: baseConfig(args) }),
+        body: JSON.stringify({
+          task,
+          dir,
+          config: baseConfig(args),
+          config_path: get(args, "config") || undefined,
+        }),
       });
       if (status !== 202) {
         console.error(JSON.stringify(resp));
@@ -467,6 +472,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         open_pr: has(args, "open-pr"),
         worktree: has(args, "worktree"),
         base_branch: get(args, "base-branch") || undefined,
+        config_path: get(args, "config") || undefined,
       };
       const { status, body: resp } = await fetchJson(`${daemonBase()}/runs`, {
         method: "POST",

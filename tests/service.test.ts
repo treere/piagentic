@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type ServiceOptions, startService } from "../src/service.js";
@@ -276,6 +276,40 @@ describe("service HTTP contracts", () => {
     } finally {
       await svc2.close();
     }
+  }, 60000);
+
+  it("submit honors per-request config_path over the daemon default", async () => {
+    const altPath = join(repo, "..", `alt-pipeline-${process.pid}.toml`);
+    writeFileSync(
+      altPath,
+      `
+[[steps]]
+name = "mark"
+uses = "command"
+argv = ["node", "-e", "require('node:fs').writeFileSync('alt.txt', 'x\\\\n')"]
+
+[done_when]
+plan = false
+tests_passed = false
+approved = false
+committed = false
+`,
+    );
+    const r = await fetch(`${base}/runs`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        task: "alt pipeline run",
+        dir: repo,
+        config_path: altPath,
+      }),
+    });
+    expect(r.status).toBe(202);
+    const { run_id } = (await r.json()) as { run_id: string };
+    await waitFor(() =>
+      runOutcome(run_id).then((s) => (s === "DONE" ? true : undefined)),
+    );
+    expect(existsSync(join(repo, "alt.txt"))).toBe(true);
   }, 60000);
 
   it("stats endpoint aggregates runs and scopes by workspace", async () => {
