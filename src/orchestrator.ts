@@ -114,11 +114,9 @@ function emit(
   step = "",
   data?: Record<string, unknown>,
 ) {
-  // Dashboard contract (agentic): every event carries a `data` object with
-  // step/message flattened into it, plus kind-specific extras.
+  // `data` carries kind-specific extras only; step/message stay top-level
+  // on the event (no flattened copies to keep in sync).
   const flat: Record<string, unknown> = { ...(data ?? {}) };
-  if (step) flat.step = flat.step ?? step;
-  if (message) flat.message = flat.message ?? message;
   opts.onEvent?.({
     runId: result.runId,
     ts: new Date().toISOString(),
