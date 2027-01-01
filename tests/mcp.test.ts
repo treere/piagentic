@@ -6,11 +6,11 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { toMcpConfig } from "../src/agent-session.js";
-import { runTaskEntry } from "../src/api.js";
 import { parsePipeline } from "../src/config.js";
 import { DEFAULT_RUN_CONFIG } from "../src/models.js";
 import { startService } from "../src/service.js";
 import { makeRepo, waitFor } from "./helpers/repo.js";
+import { runViaExecutor } from "./helpers/run.js";
 import { json, scriptedFactory } from "./helpers/scripted-pi.js";
 
 describe("toMcpConfig mapping", () => {
@@ -101,7 +101,7 @@ committed = false
     const cfgPath = join(repo, "pipeline.toml");
     writeFileSync(cfgPath, PIPELINE('"echo"'));
     const scripted = helloScripted();
-    const result = await runTaskEntry(
+    const result = await runViaExecutor(
       "Add hello",
       repo,
       { ...DEFAULT_RUN_CONFIG },
@@ -122,7 +122,7 @@ committed = false
     const cfgPath = join(repo, "pipeline.toml");
     writeFileSync(cfgPath, PIPELINE('"nope"'));
     const scripted = helloScripted();
-    const result = await runTaskEntry(
+    const result = await runViaExecutor(
       "Add hello",
       repo,
       { ...DEFAULT_RUN_CONFIG },

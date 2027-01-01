@@ -3,10 +3,10 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runTaskEntry } from "../src/api.js";
 import { parsePipeline } from "../src/config.js";
 import { DEFAULT_RUN_CONFIG } from "../src/models.js";
 import { makeRepo } from "./helpers/repo.js";
+import { runViaExecutor } from "./helpers/run.js";
 import { json, scriptedFactory } from "./helpers/scripted-pi.js";
 
 const MARKER = "DEMO-SKILL-MARKER-42";
@@ -135,7 +135,7 @@ committed = false
   it("native mode: session request carries mode, ambient and skill paths, prompt stays clean", async () => {
     const { repo, cfgPath, skillDir } = makeSkillRepo("native");
     const scripted = scriptedFactory(coderScript);
-    const result = await runTaskEntry(
+    const result = await runViaExecutor(
       "Add hello",
       repo,
       { ...DEFAULT_RUN_CONFIG },
@@ -155,7 +155,7 @@ committed = false
   it("inline mode (default): marker in system prompt, no skill paths", async () => {
     const { repo, cfgPath } = makeSkillRepo(null);
     const scripted = scriptedFactory(coderScript);
-    const result = await runTaskEntry(
+    const result = await runViaExecutor(
       "Add hello",
       repo,
       { ...DEFAULT_RUN_CONFIG },

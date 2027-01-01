@@ -10,7 +10,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { runTaskEntry } from "../src/api.js";
 import { DEFAULT_RUN_CONFIG } from "../src/models.js";
 import {
   acquireWorkspaceLock,
@@ -18,6 +17,7 @@ import {
   workspaceLockPath,
 } from "../src/workspace-lock.js";
 import { makeRepo } from "./helpers/repo.js";
+import { runDirect } from "./helpers/run.js";
 import { json, scriptedFactory } from "./helpers/scripted-pi.js";
 
 function tmpWs(): string {
@@ -171,7 +171,7 @@ committed = false
       text: json({ summary: "ok", changed_files: ["hello.txt"] }),
     }));
 
-    const first = runTaskEntry(
+    const first = runDirect(
       "Add hello",
       repo,
       { ...DEFAULT_RUN_CONFIG },
@@ -187,7 +187,7 @@ committed = false
     expect(started.length).toBeGreaterThan(0);
 
     await expect(
-      runTaskEntry(
+      runDirect(
         "Add hello again",
         repo,
         { ...DEFAULT_RUN_CONFIG },

@@ -136,6 +136,8 @@ export interface ResumeState {
   stallStreak: number;
   humanFeedback: string;
   checkpoint: CheckpointInfo | null;
+  /** Warnings accumulated before suspension (optional: absent in older persisted suspensions). */
+  warnings?: string[];
 }
 
 interface SuspensionInfo {

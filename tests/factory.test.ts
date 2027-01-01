@@ -7,11 +7,16 @@ import type {
   SessionLike,
   SessionRequest,
 } from "../src/agent-session.js";
-import { runTaskEntry } from "../src/api.js";
 import { DEFAULT_RUN_CONFIG } from "../src/models.js";
 import type { RunEvent } from "../src/orchestrator.js";
 import { RunStore } from "../src/store.js";
 import { commitPipeline, makeRepo } from "./helpers/repo.js";
+import {
+  outcomeOf,
+  runViaExecutor,
+  submitViaExecutor,
+  suspendedOf,
+} from "./helpers/run.js";
 import {
   json,
   scriptedFactory,
@@ -114,7 +119,7 @@ describe("automatic software factory (fake Pi sessions)", () => {
   });
 
   it("runs plan→implement→test→review→integrate with retry and commits on a task branch", async () => {
-    const result = await runTaskEntry(
+    const result = await runViaExecutor(
       "Add hello file",
       repo,
       { ...DEFAULT_RUN_CONFIG, maxIterations: 3 },
@@ -150,7 +155,7 @@ describe("automatic software factory (fake Pi sessions)", () => {
     );
     const p2 = join(repo2, "pipeline.toml");
     writeFileSync(p2, bad);
-    const result = await runTaskEntry(
+    const result = await runViaExecutor(
       "Add hello file",
       repo2,
       { ...DEFAULT_RUN_CONFIG, maxIterations: 1 },
@@ -206,7 +211,7 @@ committed = false
       text: json({ summary: "wrote it", changed_files: ["hello.txt"] }),
     }));
     const probe = new RunStore(storePath);
-    const result = await runTaskEntry(
+    const result = await runViaExecutor(
       "Add hello file",
       repo,
       { ...DEFAULT_RUN_CONFIG, maxIterations: 1 },
@@ -287,7 +292,7 @@ committed = false
       );
     // Task text heuristically classifies as bugfix and the planner says bugfix,
     // but the operator forced "feature" (the `when` gate is evaluated pre-plan too).
-    const result = await runTaskEntry(
+    const result = await runViaExecutor(
       "Fix the crash",
       repo,
       { ...DEFAULT_RUN_CONFIG, taskKind: "feature" },
@@ -335,7 +340,7 @@ committed = false
         writeFileSync(join(req.cwd, "hello.txt"), "hello\n");
         return JSON.stringify({ summary: "ok", changed_files: ["hello.txt"] });
       });
-    const result = await runTaskEntry(
+    const result = await runViaExecutor(
       "Add hello file",
       repo,
       { ...DEFAULT_RUN_CONFIG, maxIterations: 3 },
@@ -375,7 +380,7 @@ ${ALL_FALSE}`,
     );
     const factory: SessionFactory = async (req) => fakeSession(req, () => "{}");
     const events: string[] = [];
-    const result = await runTaskEntry(
+    const result = await runViaExecutor(
       "Fix the crash",
       repo,
       { ...DEFAULT_RUN_CONFIG, taskKind: "feature" },
@@ -405,28 +410,27 @@ on_fail = "retry_step"
 retry_from = "implement"
 ${ALL_FALSE}`,
     );
+    let calls = 0;
     const factory: SessionFactory = async (req) =>
-      fakeSession(req, (_t, call) => {
-        if (call <= 3) return "not json"; // identical failure: no changes, unparseable
+      fakeSession(req, () => {
+        if (++calls <= 3) return "not json"; // identical failure: no changes, unparseable
         writeFileSync(join(req.cwd, "hello.txt"), "hello\n");
         return JSON.stringify({ summary: "ok", changed_files: ["hello.txt"] });
       });
-    const gateKinds: string[] = [];
-    const result = await runTaskEntry(
+    const run = submitViaExecutor(
       "Add hello file",
       repo,
       { ...DEFAULT_RUN_CONFIG, maxIterations: 5, stallGateAfter: 2 },
       {
         configPath: cfgPath,
         sessionFactory: factory,
-        humanGate: async (req) => {
-          gateKinds.push(req.kind);
-          return { decision: "approve", text: "keep trying" };
-        },
       },
     );
+    const susp = await suspendedOf(run);
+    expect(susp.result.suspension?.gate.kind).toBe("stall");
+    run.executor.answer(run.id, { decision: "approve", text: "keep trying" });
+    const result = await outcomeOf(run);
     expect(result.outcome).toBe("DONE");
-    expect(gateKinds).toEqual(["stall"]);
     expect(result.warnings.some((w) => w.includes("stall gate"))).toBe(true);
   }, 60000);
 
@@ -446,7 +450,7 @@ ${ALL_FALSE}`,
       usage: { input: 100, output: 50 },
       text: json({ summary: "ok", changed_files: ["hello.txt"] }),
     }));
-    const result = await runTaskEntry(
+    const result = await runViaExecutor(
       "Add hello file",
       repo,
       { ...DEFAULT_RUN_CONFIG, maxTokens: 10 },
@@ -486,7 +490,7 @@ committed = true
         writeFileSync(join(req.cwd, "hello.txt"), "hello\n");
         return JSON.stringify({ summary: "ok", changed_files: ["hello.txt"] });
       });
-    const result = await runTaskEntry(
+    const result = await runViaExecutor(
       "Add hello file",
       repo,
       { ...DEFAULT_RUN_CONFIG, worktree: true },
@@ -539,32 +543,36 @@ ${ALL_FALSE}`;
       });
     const repo1 = makeRepo();
     const cfg1 = commitPipeline(repo1, pipeline);
-    const rejected = await runTaskEntry(
+    const rejRun = submitViaExecutor(
       "Add hello file",
       repo1,
       { ...DEFAULT_RUN_CONFIG },
       {
         configPath: cfg1,
         sessionFactory: factory,
-        humanGate: async () => ({ decision: "reject" }),
       },
     );
+    await suspendedOf(rejRun);
+    rejRun.executor.answer(rejRun.id, { decision: "reject" });
+    const rejected = await outcomeOf(rejRun);
     expect(rejected.outcome).toBe("FAILED");
     expect(rejected.error).toContain("gate rejected at step 'consent'");
     expect(existsSync(join(repo1, "hello.txt"))).toBe(false);
 
     const repo2 = makeRepo();
     const cfg2 = commitPipeline(repo2, pipeline);
-    const approved = await runTaskEntry(
+    const appRun = submitViaExecutor(
       "Add hello file",
       repo2,
       { ...DEFAULT_RUN_CONFIG },
       {
         configPath: cfg2,
         sessionFactory: factory,
-        humanGate: async () => ({ decision: "approve", text: "go" }),
       },
     );
+    await suspendedOf(appRun);
+    appRun.executor.answer(appRun.id, { decision: "approve", text: "go" });
+    const approved = await outcomeOf(appRun);
     expect(approved.outcome).toBe("DONE");
     expect(existsSync(join(repo2, "hello.txt"))).toBe(true);
   }, 60000);
@@ -612,7 +620,7 @@ committed = false
             text: "done, see submit_changes",
           },
     );
-    const result = await runTaskEntry(
+    const result = await runViaExecutor(
       "Add hello file",
       repo,
       { ...DEFAULT_RUN_CONFIG },
@@ -646,7 +654,7 @@ committed = false
 `,
     );
     const factory: SessionFactory = async (req) => fakeSession(req, () => "{}");
-    const result = await runTaskEntry(
+    const result = await runViaExecutor(
       "Anything",
       repo,
       { ...DEFAULT_RUN_CONFIG },
@@ -672,7 +680,7 @@ phase = "implement"
 ${ALL_FALSE}`,
     );
     const factory: SessionFactory = async (req) => fakeSession(req, () => "{}");
-    const result = await runTaskEntry(
+    const result = await runViaExecutor(
       "Add hello file",
       repo,
       { ...DEFAULT_RUN_CONFIG },
@@ -707,7 +715,7 @@ ${ALL_FALSE}`,
       capture: { summary: "docs", changed_files: ["NOTES.md"] },
       text: "done",
     }));
-    const result = await runTaskEntry(
+    const result = await runViaExecutor(
       "Write notes",
       repo,
       { ...DEFAULT_RUN_CONFIG },
@@ -775,7 +783,7 @@ committed = false
             text: "done",
           },
     );
-    const result = await runTaskEntry(
+    const result = await runViaExecutor(
       "Tweak jest config",
       repo,
       { ...DEFAULT_RUN_CONFIG },

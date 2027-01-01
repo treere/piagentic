@@ -65,7 +65,7 @@ export interface RunEvent {
   data?: Record<string, unknown>;
 }
 
-export interface GateRequest {
+interface GateRequest {
   runId: string;
   step: string;
   stepIndex: number;
@@ -343,6 +343,7 @@ export async function runTask(
     result.testReport = resume.testReport;
     result.review = resume.review;
     result.tokensUsed = resume.tokensUsed;
+    if (resume.warnings) result.warnings = [...resume.warnings];
   }
   const tokenBase = resume?.tokensUsed ?? 0;
   const attempts: Attempt[] = resume
@@ -862,6 +863,7 @@ export async function runTask(
         stallStreak: stallStreakVal,
         humanFeedback,
         checkpoint,
+        warnings: [...result.warnings],
       };
       result.suspension = { gate, resume: resumeState };
       result.outcome = "SUSPENDED";

@@ -3,13 +3,17 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { SessionFactory } from "../src/agent-session.js";
-import { runTaskEntry } from "../src/api.js";
 import { Executor } from "../src/executor.js";
 import { DEFAULT_RUN_CONFIG } from "../src/models.js";
-import { type GateRequest, SUSPEND_GATE } from "../src/orchestrator.js";
 import { startService } from "../src/service.js";
 import { RunStore } from "../src/store.js";
 import { makeRepo, waitFor } from "./helpers/repo.js";
+import {
+  outcomeOf,
+  runViaExecutor,
+  submitViaExecutor,
+  suspendedOf,
+} from "./helpers/run.js";
 import { json, scriptedFactory } from "./helpers/scripted-pi.js";
 
 const git = (dir: string, ...a: string[]) =>
@@ -51,7 +55,7 @@ approved = false
 committed = true
 `;
 
-describe("suspend + resume (orchestrator)", () => {
+describe("suspend + resume (executor)", () => {
   it("suspends at a gate with a clean workspace, lets another run proceed, then resumes with feedback", async () => {
     const repo = makeRepo();
     const cfgPath = join(repo, "pipeline.toml");
@@ -60,16 +64,16 @@ describe("suspend + resume (orchestrator)", () => {
     git(repo, "commit", "-m", "pipeline");
     const prompts: string[] = [];
 
-    const suspended = await runTaskEntry(
+    const run1 = submitViaExecutor(
       "Add code",
       repo,
       { ...DEFAULT_RUN_CONFIG },
       {
         configPath: cfgPath,
         sessionFactory: coderFactory(prompts),
-        humanGate: async () => SUSPEND_GATE,
       },
     );
+    const suspended = (await suspendedOf(run1)).result;
     expect(suspended.outcome).toBe("SUSPENDED");
     expect(suspended.suspension?.gate.step).toBe("implement");
     expect(suspended.suspension?.gate.prompt).toBe("Approve implementation");
@@ -82,7 +86,7 @@ describe("suspend + resume (orchestrator)", () => {
     expect(existsSync(join(repo, "code.txt"))).toBe(false);
 
     // Another run on the same workspace proceeds meanwhile (approvals skipped).
-    const other = await runTaskEntry(
+    const other = await runViaExecutor(
       "other task",
       repo,
       { ...DEFAULT_RUN_CONFIG, skipApprovals: true },
@@ -94,22 +98,12 @@ describe("suspend + resume (orchestrator)", () => {
     expect(other.outcome).toBe("DONE");
 
     // Resume the suspended run with human feedback in the coder brief.
-    const resumeBase = suspended.suspension?.resume;
-    if (!resumeBase) throw new Error("expected suspension resume state");
-    const resumed = await runTaskEntry(
-      "Add code",
-      repo,
-      { ...DEFAULT_RUN_CONFIG },
-      {
-        configPath: cfgPath,
-        sessionFactory: coderFactory(prompts),
-        resume: {
-          ...resumeBase,
-          humanFeedback: "use the existing helper",
-        },
-        humanGate: async () => ({ decision: "approve" }),
-      },
-    );
+    const answerRes = run1.executor.answer(run1.id, {
+      decision: "approve",
+      text: "use the existing helper",
+    });
+    expect(answerRes.ok).toBe(true);
+    const resumed = await outcomeOf(run1);
     expect(resumed.outcome).toBe("DONE");
     // Wall-clock duration must span the suspension, not restart at resume.
     expect(suspended.suspension?.resume.startedAt).toBe(suspended.startedAt);
@@ -151,42 +145,44 @@ committed = false
     git(repo, "commit", "-m", "pipeline");
 
     const prompts: string[] = [];
-    const { factory } = scriptedFactory(({ prompt, sessionCall }) => {
+    let sessions = 0;
+    const { factory } = scriptedFactory(({ prompt }) => {
       prompts.push(prompt);
+      sessions++;
       const writes: Record<string, string> =
-        sessionCall === 1
+        sessions === 1
           ? { "proposal.txt": "v1\n" }
-          : sessionCall === 2
+          : sessions === 2
             ? { "proposal.txt": "v2\n" }
             : { "code.txt": "code\n" };
       return { writes, text: json({ summary: "ok", changed_files: [] }) };
     });
-    let gateCalls = 0;
-    const gates: GateRequest[] = [];
-    const result = await runTaskEntry(
+
+    const run = submitViaExecutor(
       "Add the thing",
       repo,
       { ...DEFAULT_RUN_CONFIG, maxIterations: 3 },
       {
         configPath: cfgPath,
         sessionFactory: factory,
-        humanGate: async (req) => {
-          gates.push(req);
-          gateCalls++;
-          return gateCalls === 1
-            ? { decision: "revise", text: "make the proposal shorter" }
-            : { decision: "approve" };
-        },
       },
     );
+    const susp1 = await suspendedOf(run);
+    const firstGateStep = susp1.result.suspension?.gate.step;
+    run.executor.answer(run.id, {
+      decision: "revise",
+      text: "make the proposal shorter",
+    });
+    await suspendedOf(run);
+    run.executor.answer(run.id, { decision: "approve" });
+    const result = await outcomeOf(run);
     expect(result.outcome).toBe("DONE");
-    expect(gateCalls).toBe(2);
     expect(result.iterations).toBe(1);
     expect(prompts[0]).not.toContain("make the proposal shorter");
     expect(prompts[1]).toContain("make the proposal shorter");
     expect(readFileSync(join(repo, "proposal.txt"), "utf8")).toContain("v2");
     expect(existsSync(join(repo, "code.txt"))).toBe(true);
-    expect(gates[0].step).toBe("implement");
+    expect(firstGateStep).toBe("implement");
   }, 60000);
 });
 
