@@ -159,7 +159,18 @@ describe("service HTTP contracts", () => {
         const h = await getJson("/health");
         return h.body.active >= 1 ? true : undefined;
       });
-      const second = await submit("good task queued", repo, { worktree: true });
+      const secondResp = await fetch(`${base}/runs`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ task: "good task queued", dir: repo }),
+      });
+      expect(secondResp.status).toBe(202);
+      const secondBody = (await secondResp.json()) as {
+        run_id: string;
+        queue_position: number | null;
+      };
+      expect(secondBody.queue_position).toBe(1);
+      const second = secondBody.run_id;
       const q = await getJson("/queue");
       expect(q.status).toBe(200);
       expect(Array.isArray(q.body.queue)).toBe(true);

@@ -293,14 +293,6 @@ export async function startService(opts: ServiceOptions): Promise<{
             error: "worktree not supported for this project",
           });
         }
-        const useWt = cfg.worktree || pipeline.project.worktreeDefault;
-        if (!useWt && !pipeline.project.commitToBase) {
-          const busy = [
-            ...store.listByStatus("running"),
-            ...executor.queueSnapshot(),
-          ].some((r) => r.result.workspaceDir === absWs);
-          if (busy) return sendJson(res, 409, { error: "workspace busy" });
-        }
         const stored: StoredRequest = {
           task: body.task,
           workspaceDir: absWs,
@@ -311,6 +303,7 @@ export async function startService(opts: ServiceOptions): Promise<{
         return sendJson(res, 202, {
           run_id: rec.result.runId,
           id: rec.result.runId,
+          queue_position: queuePositions().get(rec.result.runId) ?? null,
         });
       }
 
