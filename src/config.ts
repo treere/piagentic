@@ -6,6 +6,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
+import { z } from "zod";
 
 interface McpServerDef {
   command?: string;
@@ -94,38 +95,98 @@ const DEFAULT_AGENT_SYSTEM_PROMPTS: Record<string, string> = {
     "You are a careful release engineer. Commit cleanly or fail loudly.",
 };
 
-const DEFAULT_PROJECT: ProjectConfig = {
-  worktreeSupported: true,
-  worktreeDefault: false,
-  commitToBase: false,
-  cleanupOnFailure: false,
-  pauseQueueOnFailure: false,
-  onFailure: [],
-  baseBranch: "",
-  autoMergeBelow: "off",
-  coderCheck: [],
-  coderWriteTools: true,
-  reasoningEffort: "",
-  skillsMode: "inline",
-  ambientSkills: false,
-};
-
 function record(v: unknown): Record<string, unknown> {
   return v && typeof v === "object" && !Array.isArray(v)
     ? (v as Record<string, unknown>)
     : {};
 }
-function str(v: unknown, d = ""): string {
-  return typeof v === "string" ? v : d;
-}
-function strArr(v: unknown): string[] {
-  return Array.isArray(v)
-    ? v.filter((x): x is string => typeof x === "string")
-    : [];
-}
-function bool(v: unknown, d: boolean): boolean {
-  return typeof v === "boolean" ? v : d;
-}
+
+/** Tolerant coercions: wrong-typed TOML values fall back to defaults. */
+const zStr = (d = "") => z.string().catch(d);
+const zBool = (d: boolean) => z.boolean().catch(d);
+const zStrArr = z
+  .array(z.unknown())
+  .catch([])
+  .transform((a) => a.filter((x): x is string => typeof x === "string"));
+
+const agentSchema = z.object({
+  name: zStr(),
+  purpose: zStr(),
+  system_prompt: zStr(),
+  system_prompt_file: zStr(),
+  tools: zStrArr,
+  model: zStr(),
+  skills: zStrArr,
+  mcp: zStrArr,
+  write_tools: z.union([z.boolean(), z.undefined()]).catch(undefined),
+  reasoning_effort: zStr(),
+  capture_as: zStr(),
+  brief: z.union([z.string(), z.undefined()]).catch(undefined),
+  include_diff: z.union([z.boolean(), z.undefined()]).catch(undefined),
+  risk_floor: z.union([z.boolean(), z.undefined()]).catch(undefined),
+  build_context: z.union([z.boolean(), z.undefined()]).catch(undefined),
+});
+
+const stepSchema = z.object({
+  name: zStr(),
+  uses: zStr("command"),
+  argv: zStrArr,
+  on_fail: zStr("abort"),
+  retry_from: zStr(),
+  retry: z.union([z.number(), z.null()]).catch(null),
+  verify: zBool(false),
+  model: zStr(),
+  when: zStr(),
+  gate: zBool(false),
+  gate_prompt: zStr(),
+  gate_timeout: z.number().catch(0),
+  gate_on_timeout: zStr("abort"),
+  gate_revise_from: zStr(),
+});
+
+const doneWhenSchema = z.object({
+  plan: zBool(true),
+  tests_passed: zBool(true),
+  approved: zBool(true),
+  committed: zBool(true),
+});
+
+const projectSchema = z.object({
+  worktree_supported: zBool(true),
+  worktree_default: zBool(false),
+  commit_to_base: zBool(false),
+  cleanup_on_failure: zBool(false),
+  pause_queue_on_failure: zBool(false),
+  on_failure: zStrArr,
+  base_branch: zStr(),
+  auto_merge_below: zStr("off"),
+  coder_check: zStrArr,
+  coder_write_tools: zBool(true),
+  reasoning_effort: zStr(),
+  skills_mode: zStr("inline"),
+  ambient_skills: zBool(false),
+});
+
+const zStrRecord = z
+  .record(z.string(), z.unknown())
+  .transform((rec) => {
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rec))
+      if (typeof v === "string") out[k] = v;
+    return Object.keys(out).length ? out : undefined;
+  })
+  .catch(undefined);
+const zOptStr = zStr().transform((v) => v || undefined);
+const mcpServerSchema = z.object({
+  command: zOptStr,
+  args: zStrArr,
+  url: zOptStr,
+  tools: zStrArr,
+  env: zStrRecord,
+  headers: zStrRecord,
+  cwd: zOptStr,
+  description: zOptStr,
+});
 
 function inlineFile(baseDir: string | null, ref: string): string {
   if (!baseDir || !ref) return "";
@@ -145,116 +206,118 @@ export function parsePipeline(
     throw new Error(`invalid TOML in ${source}: ${(e as Error).message}`);
   }
 
-  const projectRawEarly = record(raw.project);
-  const skillsModeEarly = str(projectRawEarly.skills_mode, "inline");
+  const pr = projectSchema.parse(record(raw.project));
   if (
-    skillsModeEarly !== "inline" &&
-    skillsModeEarly !== "native" &&
-    skillsModeEarly !== "off"
+    pr.skills_mode !== "inline" &&
+    pr.skills_mode !== "native" &&
+    pr.skills_mode !== "off"
   )
     throw new Error(
-      `invalid skills_mode '${skillsModeEarly}' (allowed: inline, native, off)`,
+      `invalid skills_mode '${pr.skills_mode}' (allowed: inline, native, off)`,
     );
-  const skillsMode = skillsModeEarly as SkillsMode;
+  const skillsMode = pr.skills_mode as SkillsMode;
+  const project: ProjectConfig = {
+    worktreeSupported: pr.worktree_supported,
+    worktreeDefault: pr.worktree_default,
+    commitToBase: pr.commit_to_base,
+    cleanupOnFailure: pr.cleanup_on_failure,
+    pauseQueueOnFailure: pr.pause_queue_on_failure,
+    onFailure: pr.on_failure,
+    baseBranch: pr.base_branch,
+    autoMergeBelow: pr.auto_merge_below,
+    coderCheck: pr.coder_check,
+    coderWriteTools: pr.coder_write_tools,
+    reasoningEffort: pr.reasoning_effort,
+    skillsMode,
+    ambientSkills: pr.ambient_skills,
+  };
+  if (project.commitToBase) project.worktreeDefault = false;
 
-  const agents: AgentDef[] = ((raw.agents as unknown[]) ?? []).map((a) => {
-    const r = record(a);
-    const agentName = str(r.name);
-    const captureAsRaw = str(r.capture_as);
-    if (
-      captureAsRaw !== "plan" &&
-      captureAsRaw !== "changes" &&
-      captureAsRaw !== "review" &&
-      captureAsRaw !== "none"
-    )
-      throw new Error(
-        `agent '${agentName}' must declare capture_as (plan|changes|review|none), got '${captureAsRaw}'`,
-      );
-    const captureAs = captureAsRaw as CaptureAs;
-    const briefRaw = str(r.brief, captureAs === "changes" ? "full" : "task");
-    if (briefRaw !== "full" && briefRaw !== "task")
-      throw new Error(
-        `agent '${agentName}' has invalid brief '${briefRaw}' (allowed: full, task)`,
-      );
-    let prompt = str(r.system_prompt);
-    const file = str(r.system_prompt_file);
-    if (file) prompt = inlineFile(baseDir, file) || prompt;
-    const skillDocs: string[] = [];
-    if (skillsMode !== "off") {
-      for (const s of strArr(r.skills)) {
-        if (baseDir) {
-          const p = resolve(baseDir, "skills", s, "SKILL.md");
-          if (!existsSync(p)) throw new Error(`skill '${s}' not found at ${p}`);
-          if (skillsMode === "inline")
-            skillDocs.push(`## Skill: ${s}\n${rf(p, "utf8")}`);
+  const agents: AgentDef[] = (Array.isArray(raw.agents) ? raw.agents : []).map(
+    (a) => {
+      const r = agentSchema.parse(record(a));
+      const captureAsRaw = r.capture_as;
+      if (
+        captureAsRaw !== "plan" &&
+        captureAsRaw !== "changes" &&
+        captureAsRaw !== "review" &&
+        captureAsRaw !== "none"
+      )
+        throw new Error(
+          `agent '${r.name}' must declare capture_as (plan|changes|review|none), got '${captureAsRaw}'`,
+        );
+      const captureAs = captureAsRaw as CaptureAs;
+      const briefRaw = r.brief ?? (captureAs === "changes" ? "full" : "task");
+      if (briefRaw !== "full" && briefRaw !== "task")
+        throw new Error(
+          `agent '${r.name}' has invalid brief '${briefRaw}' (allowed: full, task)`,
+        );
+      let prompt = r.system_prompt;
+      if (r.system_prompt_file)
+        prompt = inlineFile(baseDir, r.system_prompt_file) || prompt;
+      const skillDocs: string[] = [];
+      if (skillsMode !== "off") {
+        for (const s of r.skills) {
+          if (baseDir) {
+            const p = resolve(baseDir, "skills", s, "SKILL.md");
+            if (!existsSync(p))
+              throw new Error(`skill '${s}' not found at ${p}`);
+            if (skillsMode === "inline")
+              skillDocs.push(`## Skill: ${s}\n${rf(p, "utf8")}`);
+          }
         }
       }
-    }
-    if (skillDocs.length) prompt = `${prompt}\n\n${skillDocs.join("\n\n")}`;
-    return {
-      name: agentName,
-      purpose: str(r.purpose),
-      systemPrompt: prompt || (DEFAULT_AGENT_SYSTEM_PROMPTS[agentName] ?? ""),
-      tools: strArr(r.tools),
-      model: str(r.model) || null,
-      skills: strArr(r.skills),
-      mcp: strArr(r.mcp),
-      writeTools: typeof r.write_tools === "boolean" ? r.write_tools : null,
-      reasoningEffort: str(r.reasoning_effort),
-      captureAs,
-      brief: briefRaw as "full" | "task",
-      includeDiff:
-        typeof r.include_diff === "boolean"
-          ? r.include_diff
-          : captureAs === "review",
-      riskFloor:
-        typeof r.risk_floor === "boolean"
-          ? r.risk_floor
-          : captureAs === "review",
-      buildContext:
-        typeof r.build_context === "boolean"
-          ? r.build_context
-          : captureAs === "plan",
-    };
-  });
+      if (skillDocs.length) prompt = `${prompt}\n\n${skillDocs.join("\n\n")}`;
+      return {
+        name: r.name,
+        purpose: r.purpose,
+        systemPrompt: prompt || (DEFAULT_AGENT_SYSTEM_PROMPTS[r.name] ?? ""),
+        tools: r.tools,
+        model: r.model || null,
+        skills: r.skills,
+        mcp: r.mcp,
+        writeTools: r.write_tools ?? null,
+        reasoningEffort: r.reasoning_effort,
+        captureAs,
+        brief: briefRaw as "full" | "task",
+        includeDiff: r.include_diff ?? captureAs === "review",
+        riskFloor: r.risk_floor ?? captureAs === "review",
+        buildContext: r.build_context ?? captureAs === "plan",
+      };
+    },
+  );
   for (const a of agents)
     if (!a.name) throw new Error(`agent without name in ${source}`);
 
-  const steps: StepDef[] = ((raw.steps as unknown[]) ?? []).map((s) => {
-    const r = record(s);
-    return {
-      name: str(r.name),
-      uses: str(r.uses, "command"),
-      argv: strArr(r.argv),
-      onFail:
-        str(r.on_fail, "abort") === "retry_step"
-          ? ("abort" as const)
-          : ("abort" as const),
-      retryFrom: str(r.retry_from),
-      retry: typeof r.retry === "number" ? r.retry : null,
-      verify: bool(r.verify, false),
-      model: str(r.model) || null,
-      when: str(r.when),
-      gate: bool(r.gate, false),
-      gatePrompt: str(r.gate_prompt),
-      gateTimeout: typeof r.gate_timeout === "number" ? r.gate_timeout : 0,
-      gateOnTimeout:
-        str(r.gate_on_timeout, "abort") === "approve"
-          ? ("approve" as const)
-          : ("abort" as const),
-      gateReviseFrom: str(r.gate_revise_from),
-    } as StepDef;
-  });
-  // onFail fix-up (kept explicit for clarity)
-  ((raw.steps as unknown[]) ?? []).forEach((s, i) => {
-    if (str(record(s).on_fail) === "retry_step") steps[i].onFail = "retry_step";
-    const policy = str(record(s).gate_on_timeout);
-    if (policy && policy !== "abort" && policy !== "approve") {
-      throw new Error(
-        `invalid gate_on_timeout '${policy}' in step '${steps[i].name}': expected abort|approve`,
-      );
-    }
-  });
+  const steps: StepDef[] = (Array.isArray(raw.steps) ? raw.steps : []).map(
+    (s) => {
+      const r = stepSchema.parse(record(s));
+      if (
+        r.gate_on_timeout &&
+        r.gate_on_timeout !== "abort" &&
+        r.gate_on_timeout !== "approve"
+      )
+        throw new Error(
+          `invalid gate_on_timeout '${r.gate_on_timeout}' in step '${r.name}': expected abort|approve`,
+        );
+      return {
+        name: r.name,
+        uses: r.uses,
+        argv: r.argv,
+        onFail: r.on_fail === "retry_step" ? "retry_step" : "abort",
+        retryFrom: r.retry_from,
+        retry: r.retry,
+        verify: r.verify,
+        model: r.model || null,
+        when: r.when,
+        gate: r.gate,
+        gatePrompt: r.gate_prompt,
+        gateTimeout: r.gate_timeout,
+        gateOnTimeout: r.gate_on_timeout === "approve" ? "approve" : "abort",
+        gateReviseFrom: r.gate_revise_from,
+      } as StepDef;
+    },
+  );
   for (const s of steps)
     if (!s.name) throw new Error(`step without name in ${source}`);
   for (const s of steps) {
@@ -277,55 +340,17 @@ export function parsePipeline(
     }
   }
 
-  const dw = record(raw.done_when);
+  const dw = doneWhenSchema.parse(record(raw.done_when));
   const doneWhen: DoneWhen = {
-    plan: bool(dw.plan, true),
-    testsPassed: bool(dw.tests_passed, true),
-    approved: bool(dw.approved, true),
-    committed: bool(dw.committed, true),
+    plan: dw.plan,
+    testsPassed: dw.tests_passed,
+    approved: dw.approved,
+    committed: dw.committed,
   };
-
-  const pr = record(raw.project);
-  const project: ProjectConfig = {
-    ...DEFAULT_PROJECT,
-    worktreeSupported: bool(pr.worktree_supported, true),
-    worktreeDefault: bool(pr.worktree_default, false),
-    commitToBase: bool(pr.commit_to_base, false),
-    cleanupOnFailure: bool(pr.cleanup_on_failure, false),
-    pauseQueueOnFailure: bool(pr.pause_queue_on_failure, false),
-    onFailure: strArr(pr.on_failure),
-    baseBranch: str(pr.base_branch),
-    autoMergeBelow: str(pr.auto_merge_below, "off"),
-    coderCheck: strArr(pr.coder_check),
-    coderWriteTools: bool(pr.coder_write_tools, true),
-    reasoningEffort: str(pr.reasoning_effort),
-    skillsMode,
-    ambientSkills: bool(pr.ambient_skills, false),
-  };
-  if (project.commitToBase) project.worktreeDefault = false;
 
   const mcpServers: Record<string, McpServerDef> = {};
-  const mcpRaw = record(record(raw.mcp).servers);
-  for (const [k, v] of Object.entries(mcpRaw)) {
-    const r = record(v);
-    const strRecord = (v: unknown): Record<string, string> | undefined => {
-      const rec = record(v);
-      const out: Record<string, string> = {};
-      for (const [kk, vv] of Object.entries(rec))
-        if (typeof vv === "string") out[kk] = vv;
-      return Object.keys(out).length ? out : undefined;
-    };
-    mcpServers[k] = {
-      command: str(r.command) || undefined,
-      args: strArr(r.args) || undefined,
-      url: str(r.url) || undefined,
-      tools: strArr(r.tools) || undefined,
-      env: strRecord(r.env),
-      headers: strRecord(r.headers),
-      cwd: str(r.cwd) || undefined,
-      description: str(r.description) || undefined,
-    };
-  }
+  for (const [k, v] of Object.entries(record(record(raw.mcp).servers)))
+    mcpServers[k] = mcpServerSchema.parse(record(v));
 
   return {
     baseDir,
