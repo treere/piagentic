@@ -3,7 +3,11 @@ import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { CONFIG_DIR, CONFIG_FILE } from "./config.js";
-import type { RunConfig, RunResult } from "./models.js";
+import {
+  DEFAULT_RUN_CONFIG,
+  type RunConfig,
+  type RunResult,
+} from "./models.js";
 import type { RunEvent } from "./orchestrator.js";
 import { redactSecrets } from "./util.js";
 
@@ -46,6 +50,68 @@ export function discoverProjects(root: string, depth = 3): string[] {
   };
   walk(root, depth);
   return out;
+}
+
+export function isAllowedWorkspace(
+  ws: string,
+  allowedRoots: string[],
+): boolean {
+  if (!allowedRoots.length) return true;
+  const abs = resolve(ws);
+  return allowedRoots.some(
+    (r) => abs === resolve(r) || abs.startsWith(`${resolve(r)}/`),
+  );
+}
+
+export interface SubmitBody {
+  task?: string;
+  dir?: string;
+  workspace?: string;
+  workspace_dir?: string;
+  config?: Partial<RunConfig> & Record<string, unknown>;
+  max_iterations?: number;
+  max_tokens?: number;
+  allow_push?: boolean;
+  open_pr?: boolean;
+  worktree?: boolean;
+  model?: string | null;
+  base_branch?: string;
+  pipeline_name?: string;
+  config_path?: string;
+  task_kind?: RunConfig["taskKind"];
+  skip_approvals?: boolean;
+}
+
+/** Map a submit body (HTTP wire shape, also used by the MCP submit tool) to a RunConfig. */
+export function toRunConfig(body: SubmitBody): RunConfig {
+  const c = body.config ?? {};
+  const pick = <K extends keyof RunConfig>(
+    camel: K,
+    snake?: string,
+  ): RunConfig[K] | undefined => {
+    if (c[camel] !== undefined) return c[camel] as RunConfig[K];
+    if (snake && c[snake] !== undefined) return c[snake] as RunConfig[K];
+    return undefined;
+  };
+  return {
+    ...DEFAULT_RUN_CONFIG,
+    maxIterations:
+      body.max_iterations ??
+      pick("maxIterations") ??
+      DEFAULT_RUN_CONFIG.maxIterations,
+    maxTokens:
+      body.max_tokens ?? pick("maxTokens") ?? DEFAULT_RUN_CONFIG.maxTokens,
+    allowPush: body.allow_push ?? pick("allowPush") ?? false,
+    openPr: body.open_pr ?? pick("openPr") ?? false,
+    worktree: body.worktree ?? pick("worktree") ?? false,
+    skipApprovals: body.skip_approvals ?? pick("skipApprovals") ?? false,
+    taskKind: body.task_kind ?? pick("taskKind") ?? "auto",
+    pipelineName: body.pipeline_name ?? pick("pipelineName") ?? "",
+    baseBranch: body.base_branch ?? pick("baseBranch") ?? "",
+    model: body.model ?? pick("model") ?? null,
+    commandTimeout: pick("commandTimeout") ?? DEFAULT_RUN_CONFIG.commandTimeout,
+    stallGateAfter: pick("stallGateAfter") ?? 0,
+  };
 }
 
 export interface StoredRequest {

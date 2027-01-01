@@ -3,8 +3,13 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { Executor } from "./executor.js";
 import * as git from "./git.js";
-import { DEFAULT_RUN_CONFIG, type RunConfig } from "./models.js";
-import { computeStats, projectIdForPath, type RunStore } from "./store.js";
+import {
+  computeStats,
+  isAllowedWorkspace,
+  projectIdForPath,
+  type RunStore,
+  toRunConfig,
+} from "./store.js";
 
 /**
  * MCP control tools bound directly to the daemon's store/executor.
@@ -22,11 +27,7 @@ export function createDaemonMcpServer(opts: {
     content: [{ type: "text" as const, text: JSON.stringify(v, null, 2) }],
   });
   const checkAllowed = (ws: string) =>
-    !opts.allowedRoots.length ||
-    opts.allowedRoots.some(
-      (r) =>
-        resolve(ws) === resolve(r) || resolve(ws).startsWith(`${resolve(r)}/`),
-    );
+    isAllowedWorkspace(ws, opts.allowedRoots);
 
   server.tool(
     "projects_list",
@@ -74,14 +75,13 @@ export function createDaemonMcpServer(opts: {
     async ({ task, dir, model, worktree, push, open_pr, max_iterations }) => {
       if (!checkAllowed(dir))
         throw new Error(`workspace outside allowed roots: ${dir}`);
-      const config: RunConfig = {
-        ...DEFAULT_RUN_CONFIG,
-        model: model ?? null,
+      const config = toRunConfig({
+        model,
         worktree: !!worktree,
-        allowPush: !!push,
-        openPr: !!open_pr,
-        maxIterations: max_iterations ?? DEFAULT_RUN_CONFIG.maxIterations,
-      };
+        allow_push: !!push,
+        open_pr: !!open_pr,
+        max_iterations,
+      });
       const ws = resolve(dir);
       const rec = executor.submit({
         task,
