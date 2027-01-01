@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdtempSync,
@@ -10,14 +10,30 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
+import { runTaskEntry } from "../src/api.js";
+import { DEFAULT_RUN_CONFIG } from "../src/models.js";
 import {
   acquireWorkspaceLock,
   WorkspaceLockBusyError,
   workspaceLockPath,
 } from "../src/workspace-lock.js";
+import { json, scriptedFactory } from "./helpers/scripted-pi.js";
 
 function tmpWs(): string {
   return mkdtempSync(join(tmpdir(), "piagentic-lock-"));
+}
+
+function makeGitRepo(): string {
+  const dir = tmpWs();
+  const g = (...a: string[]) =>
+    spawnSync("git", a, { cwd: dir, encoding: "utf8" });
+  g("init", "-b", "main");
+  g("config", "user.email", "t@example.com");
+  g("config", "user.name", "Tester");
+  writeFileSync(join(dir, "README.md"), "# demo\n");
+  g("add", "-A");
+  g("commit", "-m", "init");
+  return dir;
 }
 
 describe("workspace file lock", () => {
@@ -128,5 +144,70 @@ describe("workspace file lock", () => {
     } finally {
       if (child.exitCode === null) child.kill("SIGKILL");
     }
+  }, 60000);
+});
+
+describe("same-process exclusivity via file lock", () => {
+  it("a second run on the same workspace is rejected while the first is executing", async () => {
+    const repo = makeGitRepo();
+    const cfgPath = join(repo, "pipeline.toml");
+    writeFileSync(
+      cfgPath,
+      `
+[[steps]]
+name = "implement"
+uses = "agent.coder"
+phase = "implement"
+
+[done_when]
+plan = false
+tests_passed = false
+approved = false
+committed = false
+`,
+    );
+    spawnSync("git", ["add", "-A"], { cwd: repo });
+    spawnSync("git", ["commit", "-m", "pipeline"], { cwd: repo });
+
+    let releaseBlock!: () => void;
+    const block = new Promise<void>((r) => {
+      releaseBlock = r;
+    });
+    const { factory, started } = scriptedFactory(() => ({
+      awaitUntil: block,
+      writes: { "hello.txt": "hello\n" },
+      text: json({ summary: "ok", changed_files: ["hello.txt"] }),
+    }));
+
+    const first = runTaskEntry(
+      "Add hello",
+      repo,
+      { ...DEFAULT_RUN_CONFIG },
+      {
+        configPath: cfgPath,
+        sessionFactory: factory,
+      },
+    );
+    // Wait until the first run is inside its (blocked) coder call.
+    for (let i = 0; i < 200 && started.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(started.length).toBeGreaterThan(0);
+
+    await expect(
+      runTaskEntry(
+        "Add hello again",
+        repo,
+        { ...DEFAULT_RUN_CONFIG },
+        {
+          configPath: cfgPath,
+          sessionFactory: factory,
+        },
+      ),
+    ).rejects.toThrow(/locked by pid/);
+
+    releaseBlock();
+    const firstResult = await first;
+    expect(firstResult.outcome).toBe("DONE");
   }, 60000);
 });

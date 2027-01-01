@@ -43,7 +43,6 @@ import {
 } from "./workspace-lock.js";
 
 class WorkspaceBusyError extends Error {}
-const busyWorkspaces = new Set<string>();
 
 export interface RunEvent {
   runId: string;
@@ -391,9 +390,8 @@ export async function runTask(
     );
   };
 
-  // Acquire exclusivity right before executing: in-process set + cross-process file lock.
-  if (busyWorkspaces.has(ws))
-    throw new WorkspaceBusyError(`workspace busy: ${ws}`);
+  // Acquire exclusivity right before executing: cross-process file lock
+  // (also serializes same-process runs: a second acquire sees our own pid).
   try {
     fileLock = acquireWorkspaceLock(ws);
   } catch (e) {
@@ -401,7 +399,6 @@ export async function runTask(
       throw new WorkspaceBusyError(e.message);
     throw e;
   }
-  busyWorkspaces.add(ws);
 
   try {
     if (!git.isRepo(ws))
@@ -1524,7 +1521,6 @@ export async function runTask(
         /* ignore */
       }
     }
-    busyWorkspaces.delete(ws);
     try {
       fileLock?.release();
     } catch {
