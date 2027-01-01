@@ -19,7 +19,7 @@ export type TaskSubmitter = (
   t: TriageTaskInput,
 ) => Promise<{ run_id: string } | { error: string }>;
 
-export interface RecentTaskInfo {
+interface RecentTaskInfo {
   run_id: string;
   title: string;
   status: string;
