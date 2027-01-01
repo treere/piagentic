@@ -376,22 +376,19 @@ function stepperFor(runId, currentStep, outcome, history) {
   if (currentStep) note(currentStep, "current");
   else if (terminal && outcome !== "DONE") order.forEach((n) => { if (lastState[n] === "current") lastState[n] = "failed"; });
   else if (terminal) order.forEach((n) => { if (lastState[n] === "current") lastState[n] = "done"; });
-  if (!order.length) {  // legacy fallback: macro phases from phase_history
-    const CANONL = ["plan", "implement", "test", "review", "integrate"];
-    const hist = history || [];
-    const last = hist[hist.length - 1];
-    const extra = hist.filter((pp) => !CANONL.includes(pp) && pp !== "done" && pp !== "failed" && pp !== "cancelled");
-    const present = CANONL.filter((pp) => hist.includes(pp));
-    const phases = [...(present.length ? present : CANONL), ...extra.filter((pp, i) => extra.indexOf(pp) === i)];
-    return `<div class="stepper">` + phases.map((pp) => {
-      let cls = "";
-      if (hist.includes(pp) && !(terminal && pp === last && outcome !== "DONE")) cls = "done";
-      if (!terminal && pp === last) cls = "current";
-      if (terminal && pp === last && outcome !== "DONE") cls = "failed";
-      return `<div class="step ${cls}">${esc(pp)}</div>`;
-    }).join("") + `</div>`;
-  }
-  return `<div class="stepper">` + order.map((n) => `<div class="step ${lastState[n]}">${esc(n)}</div>`).join("") + `</div>`;
+  if (!order.length) return `<div class="stepper" id="stepperBox"></div>`;
+  return `<div class="stepper" id="stepperBox">` + order.map((n) => `<div class="step ${lastState[n]}">${esc(n)}</div>`).join("") + `</div>`;
+}
+
+function refreshStepper(runId) {
+  const box = $("#stepperBox");
+  if (box && state.currentRun)
+    box.outerHTML = stepperFor(
+      runId,
+      state.currentRun.current_step,
+      state.currentRun.outcome,
+      state.currentRun.phase_history || [],
+    );
 }
 
 async function showRun(runId, follow) {
@@ -568,33 +565,48 @@ function paintSteps(runId) {
   box.innerHTML = pills.join(" ");
 }
 
+async function streamRunEvents(runId, onEvent) {
+  const resp = await fetch(withToken(`/runs/${runId}/events`));
+  if (!resp.ok || !resp.body) throw new Error("events unavailable");
+  const reader = resp.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  let stopped = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      buf += dec.decode(value || new Uint8Array(), { stream: !done });
+      let idx = buf.indexOf("\n\n");
+      while (idx >= 0 && !stopped) {
+        const chunk = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        let data = "", evId = null;
+        for (const line of chunk.split("\n")) {
+          if (line.startsWith("data: ")) data += line.slice(6);
+          else if (line.startsWith("id: ")) { const n = Number(line.slice(4).trim()); if (!Number.isNaN(n)) evId = n; }
+        }
+        try { data = JSON.parse(data); } catch { /* raw */ }
+        const kind = (data && typeof data === "object" && data.kind) || "message";
+        if (onEvent({ kind, data, id: evId }) === false) stopped = true;
+        idx = buf.indexOf("\n\n");
+      }
+      if (done || stopped) break;
+    }
+  } finally {
+    try { await reader.cancel(); } catch { /* already closed */ }
+  }
+}
+
 async function downloadExport(runId) {
   toast("collecting events…");
   try {
     const run = await api(`/runs/${runId}`);
-    const resp = await fetch(withToken(`/runs/${runId}/events`));
-    if (!resp.ok || !resp.body) throw new Error("events unavailable");
-    const reader = resp.body.getReader();
-    const dec = new TextDecoder();
-    let buf = "", evs = [], cur = {};
-    for (;;) {
-      const { done, value } = await reader.read();
-      buf += dec.decode(value || new Uint8Array(), { stream: !done });
-      let idx;
-      while ((idx = buf.indexOf("\n\n")) >= 0) {
-        const chunk = buf.slice(0, idx); buf = buf.slice(idx + 2);
-        let data = "";
-        for (const line of chunk.split("\n")) {
-          if (line.startsWith("data: ")) data += line.slice(6);
-        }
-        try { data = JSON.parse(data); } catch { /* raw */ }
-        const kind = (data && typeof data === "object" && data.kind) || "message";
-        if (kind === "done") break;
-        cur = { kind, data }; evs.push(cur);
-      }
-      if (done) break;
-    }
-    try { await reader.cancel(); } catch { /* already closed */ }
+    const evs = [];
+    await streamRunEvents(runId, ({ kind, data }) => {
+      if (kind === "done") return false;
+      evs.push({ kind, data });
+      return true;
+    });
     const blob = new Blob([JSON.stringify({ run, events: evs }, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -675,6 +687,7 @@ function schedulePaint(runId) {
       paintLastAt = performance.now();
       const rid = paintWantedRun;
       if (!rid || state.runId !== rid) return;
+      refreshStepper(rid);
       if (state.tab === "events") paintEvents(rid);
       if (state.tab === "overview") paintSteps(rid);
     });
@@ -689,38 +702,22 @@ async function loadEventsOnce(runId) {
   state.eventsLoadedRuns.add(runId);
   if (!state.events[runId]) state.events[runId] = [];
   try {
-    const resp = await fetch(withToken(`/runs/${runId}/events`));
-    if (!resp.ok || !resp.body) throw new Error("events unavailable");
-    const reader = resp.body.getReader();
-    const dec = new TextDecoder();
     const seenIds = new Set((state.events[runId] || []).map((e) => e.id).filter((x) => x != null));
-    let buf = "";
-    for (;;) {
-      const { done, value } = await reader.read();
-      buf += dec.decode(value || new Uint8Array(), { stream: !done });
-      let idx;
-      while ((idx = buf.indexOf("\n\n")) >= 0) {
-        const chunk = buf.slice(0, idx); buf = buf.slice(idx + 2);
-        let data = "", evId = null;
-        for (const line of chunk.split("\n")) {
-          if (line.startsWith("data: ")) data += line.slice(6);
-          else if (line.startsWith("id: ")) { const n = Number(line.slice(4).trim()); if (!Number.isNaN(n)) evId = n; }
-        }
-        try { data = JSON.parse(data); } catch { /* raw */ }
-        const kind = (data && typeof data === "object" && data.kind) || "message";
-        if (kind === "done") continue;
-        if (evId != null && seenIds.has(evId)) continue;
-        if (evId != null) seenIds.add(evId);
-        state.events[runId].push({ kind, data, id: evId });
-      }
-      if (done) break;
-    }
-    try { await reader.cancel(); } catch { /* already closed */ }
+    await streamRunEvents(runId, ({ kind, data, id: evId }) => {
+      if (kind === "done") return true;
+      if (evId != null && seenIds.has(evId)) return true;
+      if (evId != null) seenIds.add(evId);
+      state.events[runId].push({ kind, data, id: evId });
+      return true;
+    });
   } catch (e) {
     state.eventsLoadedRuns.delete(runId);  // allow a retry on the next visit
     return;
   }
-  if (state.runId === runId && state.currentRun) renderTab(state.currentRun);
+  if (state.runId === runId && state.currentRun) {
+    refreshStepper(runId);
+    renderTab(state.currentRun);
+  }
 }
 
 /* ---------- live follow ---------- */
