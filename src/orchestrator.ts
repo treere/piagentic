@@ -84,7 +84,7 @@ export interface GateAnswer {
 /** Returned by a HumanGateFn to suspend the run instead of answering now. */
 export const SUSPEND_GATE = { suspended: true } as const;
 type SuspendSignal = typeof SUSPEND_GATE;
-type HumanGateFn = (req: GateRequest) => Promise<GateAnswer | SuspendSignal>;
+type HumanGateFn = (req: GateRequest) => Promise<SuspendSignal>;
 
 export interface RunOptions {
   pipeline?: PipelineConfig;
@@ -351,7 +351,7 @@ export async function runTask(
     : [];
   let contextPack = resume?.contextPack ?? "";
   let lastFailureLine = resume?.lastFailureLine ?? "";
-  let humanFeedback = resume?.humanFeedback ?? "";
+  const humanFeedback = resume?.humanFeedback ?? "";
   let execWs = ws;
   let worktreePath: string | null = null;
   const allSessions: SessionLike[] = [];
@@ -723,8 +723,12 @@ export async function runTask(
     // --- human gates: ask, suspend, resume ---
     const gateFn: HumanGateFn | undefined = opts.humanGate;
 
+    // A gate outcome is either an auto-approval (skipApprovals), a
+    // suspension for the executor to park, or a hard error. Inline
+    // answers from the transport are not supported: the only
+    // production transport suspends, and decisions arrive via resume.
     type GateOutcome =
-      | { type: "answer"; answer: GateAnswer }
+      | { type: "answer" }
       | { type: "suspend" }
       | { type: "error"; error: string };
 
@@ -737,7 +741,7 @@ export async function runTask(
         emit(opts, result, "approval_auto", "auto-approved", step.name, {
           decision: "approve",
         });
-        return { type: "answer", answer: { decision: "approve" } };
+        return { type: "answer" };
       }
       if (!gateFn)
         return {
@@ -755,26 +759,11 @@ export async function runTask(
         reviseFrom: step.gateReviseFrom || null,
       };
       const res = await gateFn(req);
-      if (res === SUSPEND_GATE || (res as SuspendSignal)?.suspended)
-        return { type: "suspend" };
-      const answer = res as GateAnswer;
-      if (answer.text) humanFeedback = answer.text;
-      if (answer.decision === "approve" || answer.decision === "reject") {
-        emit(
-          opts,
-          result,
-          answer.decision === "reject"
-            ? "approval_rejected"
-            : "approval_granted",
-          answer.text ?? "",
-          step.name,
-          {
-            decision: answer.decision,
-            text: answer.text ? redactSecrets(answer.text) : undefined,
-          },
-        );
-      }
-      return { type: "answer", answer };
+      if ((res as SuspendSignal)?.suspended) return { type: "suspend" };
+      return {
+        type: "error",
+        error: `gate transport at step '${step.name}' must suspend (return SUSPEND_GATE)`,
+      };
     };
 
     const suspendRun = async (
@@ -1343,36 +1332,7 @@ export async function runTask(
           await fail(g.error);
           return result;
         }
-        if (g.answer.decision === "reject") {
-          await fail(`gate rejected at step '${step.name}'`);
-          return result;
-        }
-        if (g.answer.decision === "revise") {
-          const targetName =
-            step.gateReviseFrom ||
-            steps.find((s) => s.name === "author-proposal")?.name ||
-            step.name;
-          const target = steps.findIndex((s) => s.name === targetName);
-          const maxIter = step.retry ?? config.maxIterations;
-          if (result.iterations >= maxIter) {
-            await fail(`revise budget exhausted at gate '${step.name}'`);
-            return result;
-          }
-          result.iterations++;
-          emit(opts, result, "revise", g.answer.text ?? "", step.name, {
-            decision: "revise",
-            text: g.answer.text ? redactSecrets(g.answer.text) : undefined,
-            revise_from: targetName,
-          });
-          attempts.push({
-            step: step.name,
-            ok: false,
-            error: "gate revise requested",
-            outputTail: "",
-          });
-          idx = target >= 0 ? target : idx;
-          continue;
-        }
+        // auto-approved (skipApprovals): fall through to execution
       }
       let outcome: StepOutcome;
       try {
@@ -1439,13 +1399,13 @@ export async function runTask(
           const g = await askGate(step, idx, "stall");
           if (g.type === "suspend")
             return await suspendRun(step, idx, "stall", stallStreak);
-          if (g.type === "error" || g.answer.decision === "reject") {
+          if (g.type === "error") {
             await fail(
               `stall gate denied at step '${step.name}': ${outcome.error}`,
             );
             return result;
           }
-          stallStreak = 0; // approve (or revise-with-feedback): fall through to retry routing
+          stallStreak = 0; // auto-approved: fall through to retry routing
         } else {
           await fail(`stall gate: ${outcome.error}`);
           return result;
