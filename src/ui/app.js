@@ -1,7 +1,6 @@
 /* piagentic dashboard. Vanilla JS, no dependencies. API: GET /runs, /runs/:id, /runs/:id/events, /runs/:id/diff, POST /runs, /runs/:id/retry, DELETE /runs/:id. */
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(typeof s === "object" && s !== null ? JSON.stringify(s).slice(0, 500) : s ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
-const KINDS = ["run_started", "run_resumed", "run_suspended", "run_finished", "step_started", "step", "step_skipped", "agent_event", "progress", "coder_changed", "gate_requested", "approval_granted", "approval_rejected", "approval_auto", "approval_timeout", "revise", "retry", "done", "failed", "cancelled"];
 // Optional API token (password-protected LAN deploys): ?token=... on first
 // load is stored once; APIs send it as a header, EventSource as a query.
 const authToken = (() => {
@@ -504,7 +503,7 @@ function renderTab(r) {
       ${(r.warnings || []).length ? `<div class="card"><h2>Warnings</h2>${r.warnings.map((w) => `<p>⚠ ${esc(w)}</p>`).join("")}</div>` : ""}`;
     paintSteps(runId);
   } else if (state.tab === "events") {
-    const kinds = [...new Set([...(state.events[runId] || []).map((e) => e.kind), ...KINDS])];
+    const kinds = [...new Set((state.events[runId] || []).map((e) => e.kind))];
     box.innerHTML = `<p class="row"><label class="muted">kind <select id="kindF">
         <option value="ALL">all</option>${kinds.map((k) => `<option${state.kindFilter === k ? " selected" : ""}>${esc(k)}</option>`).join("")}</select></label>
       <label class="muted"><input type="checkbox" id="autoS" ${state.autoscroll ? "checked" : ""}> autoscroll</label></p>
