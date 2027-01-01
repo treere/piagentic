@@ -296,7 +296,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   }
   const { server } = createMcpControlServer({
     serverUrl,
-    token: process.env.DEV_SWARM_TOKEN || null,
+    token: process.env.PIAGENTIC_TOKEN || null,
   });
   if (transport === "http") {
     if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1") {

@@ -61,7 +61,7 @@ function runCli(
 ): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const env = { ...process.env };
-    delete env.DEV_SWARM_TOKEN;
+    delete env.PIAGENTIC_TOKEN;
     const child = spawn(
       join(process.cwd(), "node_modules/.bin/tsx"),
       [join(process.cwd(), "src/cli.ts"), ...args],

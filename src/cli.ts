@@ -13,8 +13,6 @@ import {
   CONFIG_DIR,
   CONFIG_FILE,
   defaultPipelineText,
-  LEGACY_CONFIG_DIR,
-  LEGACY_CONFIG_FILE,
   parsePipeline,
   resolvePipeline,
 } from "./config.js";
@@ -70,7 +68,7 @@ const get = (a: Args, k: string, d = "") => {
 const has = (a: Args, k: string) => a.opt.get(k) === true;
 
 function tokenHeaders(): Record<string, string> {
-  const t = process.env.DEV_SWARM_TOKEN;
+  const t = process.env.PIAGENTIC_TOKEN;
   return t ? { "x-piagentic-token": t } : {};
 }
 async function fetchJson(
@@ -436,7 +434,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         if (argv[i] === "--allowed-root") allowedRoots.push(argv[i + 1]);
       const host = get(args, "host", "127.0.0.1");
       const port = parseInt(get(args, "port", "8765"), 10);
-      const token = process.env.DEV_SWARM_TOKEN || get(args, "token") || null;
+      const token = process.env.PIAGENTIC_TOKEN || get(args, "token") || null;
       const svc = await startService({
         storePath: dbPath,
         port,
@@ -763,12 +761,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         ),
       );
       if (has(args, "raw")) {
-        for (const name of [CONFIG_DIR, LEGACY_CONFIG_DIR]) {
+        for (const name of [CONFIG_DIR]) {
           const devDir = join(dir, name);
           if (existsSync(devDir))
             console.log(`\n${name} files:\n${walkFiles(devDir).join("\n")}`);
         }
-        for (const name of [CONFIG_FILE, LEGACY_CONFIG_FILE]) {
+        for (const name of [CONFIG_FILE]) {
           const flat = join(dir, name);
           if (existsSync(flat)) console.log(`\n${name}`);
         }

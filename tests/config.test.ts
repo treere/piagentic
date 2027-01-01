@@ -67,18 +67,17 @@ base_branch = "main"
     });
   });
 
-  it("resolves workspace devswarm.toml automatically", () => {
+  it("ignores legacy devswarm.toml (no devswarm fallback)", () => {
     const dir = mkdtempSync(join(tmpdir(), "piagentic-cfg-"));
     writeFileSync(
       join(dir, "devswarm.toml"),
       `[[steps]]\nname = "only"\nuses = "command"\nargv = ["true"]\n`,
     );
     const cfg = resolvePipeline(dir);
-    expect(cfg.source).toContain("devswarm.toml");
-    expect(cfg.steps).toHaveLength(1);
+    expect(cfg.source).toBe("default");
   });
 
-  it(".devswarm/pipeline.toml wins over devswarm.toml", () => {
+  it("ignores legacy .devswarm/pipeline.toml (no devswarm fallback)", () => {
     const dir = mkdtempSync(join(tmpdir(), "piagentic-cfg2-"));
     writeFileSync(
       join(dir, "devswarm.toml"),
@@ -90,7 +89,7 @@ base_branch = "main"
       `[[steps]]\nname = "nested"\nuses = "command"\nargv = ["true"]\n`,
     );
     const cfg = resolvePipeline(dir);
-    expect(cfg.steps[0].name).toBe("nested");
+    expect(cfg.source).toBe("default");
   });
 
   it(".piagentic/pipeline.toml is auto-resolved", () => {
@@ -105,16 +104,11 @@ base_branch = "main"
     expect(cfg.steps[0].name).toBe("nested");
   });
 
-  it(".piagentic/pipeline.toml wins over .devswarm/pipeline.toml and over .piagentic.toml", () => {
+  it(".piagentic/pipeline.toml wins over .piagentic.toml", () => {
     const dir = mkdtempSync(join(tmpdir(), "piagentic-cfg4-"));
     writeFileSync(
       join(dir, ".piagentic.toml"),
       `[[steps]]\nname = "flat"\nuses = "command"\nargv = ["true"]\n`,
-    );
-    mkdirSync(join(dir, ".devswarm"));
-    writeFileSync(
-      join(dir, ".devswarm", "pipeline.toml"),
-      `[[steps]]\nname = "legacy"\nuses = "command"\nargv = ["true"]\n`,
     );
     mkdirSync(join(dir, ".piagentic"));
     writeFileSync(

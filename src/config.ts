@@ -353,18 +353,13 @@ export function defaultPipeline(): PipelineConfig {
   return parsePipeline(defaultPipelineText(), "default");
 }
 
-/** Primary configuration directory; `.devswarm` is still honoured as legacy fallback. */
+/** Configuration directory holding `pipeline.toml` and named pipelines. */
 export const CONFIG_DIR = ".piagentic";
-export const LEGACY_CONFIG_DIR = ".devswarm";
-/** Primary single-file config; `devswarm.toml` is still honoured as legacy fallback. */
+/** Single-file project config at the workspace root. */
 export const CONFIG_FILE = ".piagentic.toml";
-export const LEGACY_CONFIG_FILE = "devswarm.toml";
 
 export function listNamedPipelines(workspaceDir: string): string[] {
-  const dirs = [
-    join(workspaceDir, CONFIG_DIR, "pipelines"),
-    join(workspaceDir, LEGACY_CONFIG_DIR, "pipelines"),
-  ];
+  const dirs = [join(workspaceDir, CONFIG_DIR, "pipelines")];
   const names = new Set<string>();
   for (const d of dirs) {
     if (!existsSync(d)) continue;
@@ -374,7 +369,7 @@ export function listNamedPipelines(workspaceDir: string): string[] {
   return [...names].sort();
 }
 
-/** Resolve pipeline for a workspace. Precedence: explicit path > .piagentic/pipeline.toml > .devswarm/pipeline.toml > .piagentic.toml > devswarm.toml > named > built-in default. */
+/** Resolve pipeline for a workspace. Precedence: explicit path > named pipeline > .piagentic/pipeline.toml > .piagentic.toml > built-in default. */
 export function resolvePipeline(
   workspaceDir: string,
   explicitPath?: string | null,
@@ -395,7 +390,6 @@ export function resolvePipeline(
   if (pipelineName) {
     const candidates = [
       join(ws, CONFIG_DIR, "pipelines", `${pipelineName}.toml`),
-      join(ws, LEGACY_CONFIG_DIR, "pipelines", `${pipelineName}.toml`),
     ];
     const named = candidates.find((c) => existsSync(c));
     if (!named)
@@ -410,8 +404,8 @@ export function resolvePipeline(
     cfg.source = `named:${named}`;
     return cfg;
   }
-  // the config directory wins over the single-file config; .piagentic is looked up before .devswarm
-  for (const dir of [CONFIG_DIR, LEGACY_CONFIG_DIR]) {
+  // the config directory wins over the single-file config
+  for (const dir of [CONFIG_DIR]) {
     const dirPipeline = join(ws, dir, "pipeline.toml");
     if (existsSync(dirPipeline)) {
       const cfg = parsePipeline(
@@ -423,7 +417,7 @@ export function resolvePipeline(
       return cfg;
     }
   }
-  for (const name of [CONFIG_FILE, LEGACY_CONFIG_FILE]) {
+  for (const name of [CONFIG_FILE]) {
     const flat = join(ws, name);
     if (existsSync(flat)) {
       const cfg = parsePipeline(

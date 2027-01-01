@@ -10,8 +10,6 @@ import { fileURLToPath } from "node:url";
 import {
   CONFIG_DIR,
   CONFIG_FILE,
-  LEGACY_CONFIG_DIR,
-  LEGACY_CONFIG_FILE,
   listNamedPipelines,
   resolvePipeline,
 } from "./config.js";
@@ -147,7 +145,7 @@ export async function startService(opts: ServiceOptions): Promise<{
     !opts.token
   ) {
     throw new Error(
-      "binding beyond loopback requires a token (set DEV_SWARM_TOKEN or pass --token)",
+      "binding beyond loopback requires a token (set PIAGENTIC_TOKEN or pass --token)",
     );
   }
   const store = new RunStore(opts.storePath);
@@ -530,7 +528,7 @@ export async function startService(opts: ServiceOptions): Promise<{
               }
             };
             let foundDir = false;
-            for (const name of [CONFIG_DIR, LEGACY_CONFIG_DIR]) {
+            for (const name of [CONFIG_DIR]) {
               const devDir = join(p, name);
               if (!existsSync(devDir)) continue;
               foundDir = true;
@@ -544,7 +542,7 @@ export async function startService(opts: ServiceOptions): Promise<{
               walk(devDir);
             }
             if (!foundDir) {
-              for (const name of [CONFIG_FILE, LEGACY_CONFIG_FILE]) {
+              for (const name of [CONFIG_FILE]) {
                 if (existsSync(join(p, name))) {
                   addFile(join(p, name));
                   break;
