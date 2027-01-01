@@ -1245,7 +1245,7 @@ export async function runTask(
         "run_resumed",
         `resumed at step '${steps[idx]?.name ?? ""}'`,
         steps[idx]?.name ?? "",
-        steps[idx]?.phase ?? "",
+        steps[idx]?.name ?? "",
       );
     while (idx < steps.length) {
       if (opts.signal?.aborted) {
@@ -1269,7 +1269,7 @@ export async function runTask(
         idx++;
         continue;
       }
-      const phase = step.phase || step.name;
+      const phase = step.name;
       result.phaseHistory.push(phase);
       const stepAgentName = step.uses.startsWith("agent.")
         ? step.uses.slice("agent.".length)
@@ -1423,8 +1423,7 @@ export async function runTask(
         result.iterations++;
         const fromName = step.retryFrom || step.name;
         const byName = steps.findIndex((s) => s.name === fromName);
-        const target =
-          byName >= 0 ? byName : steps.findIndex((s) => s.phase === fromName);
+        const target = byName;
         idx = target >= 0 ? target : idx;
         emit(
           opts,

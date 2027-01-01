@@ -36,7 +36,6 @@ export interface StepDef {
   onFail: "abort" | "retry_step";
   retryFrom: string;
   retry: number | null;
-  phase: string;
   verify: boolean;
   model: string | null;
   when: string;
@@ -203,7 +202,6 @@ export function parsePipeline(
           : ("abort" as const),
       retryFrom: str(r.retry_from),
       retry: typeof r.retry === "number" ? r.retry : null,
-      phase: str(r.phase),
       verify: bool(r.verify, false),
       model: str(r.model) || null,
       when: str(r.when),
