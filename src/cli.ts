@@ -1,13 +1,6 @@
 #!/usr/bin/env node
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { join, resolve } from "node:path";
+import { writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import {
   type ArgsDef,
@@ -17,14 +10,6 @@ import {
   runCommand,
   showUsage,
 } from "citty";
-import {
-  CONFIG_DIR,
-  CONFIG_FILE,
-  defaultPipelineText,
-  parsePipeline,
-  resolvePipeline,
-} from "./config.js";
-import * as git from "./git.js";
 import { DEFAULT_RUN_CONFIG, type RunConfig } from "./models.js";
 import { slugify } from "./util.js";
 
@@ -137,47 +122,6 @@ function exportMarkdown(body: RunPayload, stepHistory: string[]): string {
   ];
   return lines.join("\n");
 }
-
-const MINIMAL_PIPELINE = `# piagentic pipeline (auto-discovered from .piagentic/pipeline.toml)
-# Implicit agents planner/coder/reviewer are used unless overridden below.
-# Declare your verification here: a command step with verify = true and your test argv.
-
-[[steps]]
-name = "plan"
-uses = "agent.planner"
-on_fail = "retry_step"
-retry_from = "plan"
-
-[[steps]]
-name = "implement"
-uses = "agent.coder"
-on_fail = "retry_step"
-retry_from = "implement"
-
-[[steps]]
-name = "test"
-uses = "command"
-verify = true
-argv = ["npm", "test"]
-# on_fail = "retry_step"
-# retry_from = "implement"
-
-[[steps]]
-name = "review"
-uses = "agent.reviewer"
-on_fail = "retry_step"
-retry_from = "implement"
-
-[[steps]]
-name = "integrate"
-uses = "integrate"
-
-[done_when]
-plan = true
-tests_passed = true
-approved = true
-committed = true
-`;
 
 type AskFn = (q: string) => Promise<string | null>;
 type GateDecision = "approve" | "revise" | "reject";
@@ -899,132 +843,139 @@ const projectCommand = verb(
 
 const configCommand = verb(
   "config",
-  "Show the resolved pipeline config for a workspace (local files)",
+  "Show the resolved pipeline config for a workspace (via the daemon)",
   {
     dir: S("Workspace directory"),
-    config: S("Explicit pipeline config path"),
-    raw: B("Also list config files on disk"),
+    config: S("Explicit pipeline config path (daemon-side)"),
+    server: serverArg(),
+    raw: B("Also print the config files' contents"),
   },
   async ({ args }) => {
+    const base = daemonBaseOf(args);
     const dir = resolve(strArg(args.dir) || ".");
-    const pipeline = resolvePipeline(dir, strArg(args.config) || null);
+    const { body: projects } = await fetchJson(`${base}/projects`);
+    const list = Array.isArray(projects)
+      ? (projects as { id: string; path: string }[])
+      : [];
+    const proj = list.find((pr) => pr.path === dir);
+    if (!proj) {
+      console.error(
+        `project not registered in the daemon: ${dir} (run: piagentic project add ${dir})`,
+      );
+      return 1;
+    }
+    const qs = new URLSearchParams();
+    if (strArg(args.config))
+      qs.set("config_path", resolve(strArg(args.config)));
+    const { status, body } = await fetchJson(
+      `${base}/projects/${proj.id}/config${qs.toString() ? `?${qs}` : ""}`,
+    );
+    const b = body as {
+      error?: string;
+      source?: string;
+      warnings?: string[];
+      config?: unknown;
+      files?: { path: string; content: string }[];
+    };
+    if (status !== 200 || b.error) {
+      console.error(b.error ?? JSON.stringify(body));
+      return 1;
+    }
     console.log(
       JSON.stringify(
-        {
-          source: pipeline.source,
-          agents: pipeline.agents.map((a) => ({
-            name: a.name,
-            capture_as: a.captureAs,
-            model: a.model,
-            tools: a.tools,
-          })),
-          steps: pipeline.steps.map((s) => ({
-            name: s.name,
-            uses: s.uses,
-            argv: s.argv,
-            on_fail: s.onFail,
-            retry_from: s.retryFrom,
-            verify: s.verify,
-            model: s.model,
-          })),
-          done_when: pipeline.doneWhen,
-          project: pipeline.project,
-          mcp_servers: pipeline.mcpServers,
-          warnings: pipeline.warnings,
-        },
+        { source: b.source, warnings: b.warnings, config: b.config },
         null,
         2,
       ),
     );
-    if (args.raw === true) {
-      for (const name of [CONFIG_DIR]) {
-        const devDir = join(dir, name);
-        if (existsSync(devDir))
-          console.log(`\n${name} files:\n${walkFiles(devDir).join("\n")}`);
-      }
-      for (const name of [CONFIG_FILE]) {
-        const flat = join(dir, name);
-        if (existsSync(flat)) console.log(`\n${name}`);
-      }
-    }
+    if (args.raw === true)
+      for (const f of b.files ?? []) console.log(`\n${f.path}:\n${f.content}`);
     return 0;
   },
 );
 
 const initCommand = verb(
   "init",
-  "Scaffold a minimal pipeline config in a workspace (local files)",
+  "Scaffold a minimal pipeline config in a workspace (via the daemon)",
   {
     dir: S("Workspace directory"),
+    server: serverArg(),
     full: B("Full scaffold with example skill"),
   },
   async ({ args }) => {
-    const dir = resolve(strArg(args.dir) || ".");
-    const devDir = join(dir, CONFIG_DIR);
-    mkdirSync(devDir, { recursive: true });
-    const pipelinePath = join(devDir, "pipeline.toml");
-    if (existsSync(pipelinePath)) {
-      console.log(`${pipelinePath} already exists; left untouched`);
-      return 0;
+    const { status, body } = await fetchJson(`${daemonBaseOf(args)}/init`, {
+      method: "POST",
+      body: JSON.stringify({
+        dir: resolve(strArg(args.dir) || "."),
+        full: args.full === true,
+      }),
+    });
+    const b = body as { message?: string; error?: string };
+    if (status >= 300) {
+      console.error(b.error ?? JSON.stringify(body));
+      return 1;
     }
-    writeFileSync(
-      pipelinePath,
-      args.full === true ? defaultPipelineText() : MINIMAL_PIPELINE,
-    );
-    if (args.full === true) {
-      mkdirSync(join(devDir, "agents"), { recursive: true });
-      mkdirSync(join(devDir, "skills", "example"), { recursive: true });
-      writeFileSync(
-        join(devDir, "skills", "example", "SKILL.md"),
-        "# Example skill\n\nDescribe when/how an agent should use this skill.\n",
-      );
-    }
-    console.log(
-      `scaffolded ${pipelinePath}${args.full === true ? " (full: built-in pipeline copy + example skill)" : " (minimal)"}`,
-    );
+    console.log(b.message ?? JSON.stringify(body));
     return 0;
   },
 );
 
 const validateConfigCommand = verb(
   "validate-config",
-  "Validate a pipeline config file or workspace directory (local files)",
-  { target: POS("Config file or directory") },
+  "Validate a pipeline config file or workspace directory (via the daemon)",
+  { target: POS("Config file or directory"), server: serverArg() },
   async ({ args }) => {
     const target = strArg(args.target);
     if (!target) {
       console.error("usage: validate-config <file-or-dir>");
       return 2;
     }
-    const p = resolve(target);
-    try {
-      if (existsSync(p) && !p.endsWith(".toml")) resolvePipeline(p);
-      else {
-        const text = readFileSync(p, "utf8");
-        parsePipeline(text, p, join(p, ".."));
-      }
-      console.log("valid");
-      return 0;
-    } catch (e) {
-      console.error((e as Error).message);
+    const { status, body } = await fetchJson(
+      `${daemonBaseOf(args)}/validate-config`,
+      {
+        method: "POST",
+        body: JSON.stringify({ path: resolve(target) }),
+      },
+    );
+    if (status >= 300) {
+      console.error((body as { error?: string }).error ?? JSON.stringify(body));
       return 1;
     }
+    console.log("valid");
+    return 0;
   },
 );
 
 const cleanupBranchesCommand = verb(
   "cleanup-branches",
-  "List (or delete with --yes) merged agent branches in a workspace",
-  { dir: S("Workspace directory"), yes: B("Delete the listed branches") },
+  "List (or delete with --yes) merged agent branches in a workspace (via the daemon)",
+  {
+    dir: S("Workspace directory"),
+    server: serverArg(),
+    yes: B("Delete the listed branches"),
+  },
   async ({ args }) => {
-    const dir = resolve(strArg(args.dir) || ".");
-    const branches = git.listAgentBranches(dir, true);
-    for (const b of branches) console.log(b);
-    if (args.yes === true) for (const b of branches) git.deleteBranch(dir, b);
+    const dry = args.yes !== true;
+    const { status, body } = await fetchJson(
+      `${daemonBaseOf(args)}/cleanup-branches`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          dir: resolve(strArg(args.dir) || "."),
+          dry_run: dry,
+        }),
+      },
+    );
+    const b = body as { branches?: string[]; deleted?: number; error?: string };
+    if (status >= 300) {
+      console.error(b.error ?? JSON.stringify(body));
+      return 1;
+    }
+    for (const br of b.branches ?? []) console.log(br);
     console.log(
-      args.yes === true
-        ? `deleted ${branches.length}`
-        : `${branches.length} merged agent branch(es) (pass --yes to delete)`,
+      dry
+        ? `${(b.branches ?? []).length} merged agent branch(es) (pass --yes to delete)`
+        : `deleted ${b.deleted ?? 0}`,
     );
     return 0;
   },
@@ -1081,29 +1032,6 @@ export async function main(
     }
     throw e;
   }
-}
-
-function walkFiles(dir: string): string[] {
-  const out: string[] = [];
-  const rec = (d: string) => {
-    let entries: string[] = [];
-    try {
-      entries = readdirSync(d);
-    } catch {
-      return;
-    }
-    for (const name of entries) {
-      const p = join(d, name);
-      try {
-        if (statSync(p).isDirectory()) rec(p);
-        else out.push(p);
-      } catch {
-        /* ignore */
-      }
-    }
-  };
-  rec(dir);
-  return out;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

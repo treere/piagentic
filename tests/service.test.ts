@@ -428,6 +428,54 @@ committed = false
     expect(scoped.body.tokens.input).toBeGreaterThanOrEqual(1);
   }, 60000);
 
+  it("validate-config, init and cleanup-branches run daemon-side", async () => {
+    const post = async (path: string, body: object) => {
+      const r = await fetch(`${base}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: r.status, body: (await r.json()) as any };
+    };
+
+    const ok = await post("/validate-config", { path: repo });
+    expect(ok.status).toBe(200);
+    expect(ok.body.valid).toBe(true);
+
+    const badPath = join(repo, "bad.toml");
+    writeFileSync(badPath, "this is = = not toml [[[");
+    const bad = await post("/validate-config", { path: badPath });
+    expect(bad.status).toBe(422);
+    const missing = await post("/validate-config", {
+      path: "/nonexistent-piagentic-xyz.toml",
+    });
+    expect(missing.status).toBe(422);
+
+    const newDir = join(repo, "initproj");
+    const init1 = await post("/init", { dir: newDir });
+    expect(init1.status).toBe(200);
+    expect(init1.body.created).toBe(true);
+    expect(existsSync(join(newDir, ".piagentic", "pipeline.toml"))).toBe(true);
+    const init2 = await post("/init", { dir: newDir });
+    expect(init2.body.created).toBe(false);
+
+    spawnSync("git", ["branch", "agent/test-merged"], { cwd: repo });
+    const dry = await post("/cleanup-branches", { dir: repo, dry_run: true });
+    expect(dry.status).toBe(200);
+    expect(dry.body.branches).toContain("agent/test-merged");
+    expect(dry.body.deleted).toBe(0);
+    const gone = await post("/cleanup-branches", {
+      dir: repo,
+      dry_run: false,
+    });
+    expect(gone.body.deleted).toBeGreaterThanOrEqual(1);
+    const listed = spawnSync("git", ["branch", "--list", "agent/test-merged"], {
+      cwd: repo,
+      encoding: "utf8",
+    }).stdout.trim();
+    expect(listed).toBe("");
+  }, 60000);
+
   it("prune previews by dry-run and deletes only terminal runs", async () => {
     const dry = await fetch(`${base}/prune`, {
       method: "POST",

@@ -364,6 +364,94 @@ export function parsePipeline(
   };
 }
 
+export function minimalPipelineText(): string {
+  return `# piagentic pipeline (auto-discovered from .piagentic/pipeline.toml)
+# Implicit agents planner/coder/reviewer are used unless overridden below.
+# Declare your verification here: a command step with verify = true and your test argv.
+
+[[steps]]
+name = "plan"
+uses = "agent.planner"
+on_fail = "retry_step"
+retry_from = "plan"
+
+[[steps]]
+name = "implement"
+uses = "agent.coder"
+on_fail = "retry_step"
+retry_from = "implement"
+
+[[steps]]
+name = "test"
+uses = "command"
+verify = true
+argv = ["npm", "test"]
+# on_fail = "retry_step"
+# retry_from = "implement"
+
+[[steps]]
+name = "review"
+uses = "agent.reviewer"
+on_fail = "retry_step"
+retry_from = "implement"
+
+[[steps]]
+name = "integrate"
+uses = "integrate"
+
+[done_when]
+plan = true
+tests_passed = true
+approved = true
+committed = true
+`;
+}
+
+/** Canonical resolved-pipeline summary shared by the HTTP config endpoint and the CLI. */
+export function summarizePipeline(p: PipelineConfig) {
+  return {
+    agents: p.agents.map((a) => ({
+      name: a.name,
+      capture_as: a.captureAs,
+      model: a.model,
+      tools: a.tools,
+    })),
+    steps: p.steps.map((s) => ({
+      name: s.name,
+      uses: s.uses,
+      argv: s.argv,
+      on_fail: s.onFail,
+      retry_from: s.retryFrom,
+      verify: s.verify,
+      model: s.model,
+      gate: s.gate,
+      when: s.when || undefined,
+    })),
+    done_when: {
+      plan: p.doneWhen.plan,
+      tests_passed: p.doneWhen.testsPassed,
+      approved: p.doneWhen.approved,
+      committed: p.doneWhen.committed,
+    },
+    project: {
+      worktree_supported: p.project.worktreeSupported,
+      worktree_default: p.project.worktreeDefault,
+      commit_to_base: p.project.commitToBase,
+      cleanup_on_failure: p.project.cleanupOnFailure,
+      pause_queue_on_failure: p.project.pauseQueueOnFailure,
+      on_failure: p.project.onFailure,
+      base_branch: p.project.baseBranch,
+      auto_merge_below: p.project.autoMergeBelow,
+      coder_check: p.project.coderCheck,
+      coder_write_tools: p.project.coderWriteTools,
+      reasoning_effort: p.project.reasoningEffort,
+      skills_mode: p.project.skillsMode,
+      ambient_skills: p.project.ambientSkills,
+    },
+    mcp_servers: p.mcpServers,
+  };
+}
+
 export function defaultPipelineText(): string {
   const here = dirname(new URL(import.meta.url).pathname);
   const candidates = [

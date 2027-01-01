@@ -294,8 +294,8 @@ async function loadConfig(projectId, pipelineName = "") {
   try {
     const data = await api(`/projects/${projectId}/config` + (pipelineName ? `?pipeline_name=${encodeURIComponent(pipelineName)}` : ""));
     const cfg = data.config || {};
-    const agents = (cfg.agents || []).map((a) => `<div class="row"><span class="mono">${esc(a.name)}</span> (${esc(a.role)}) ${a.model ? `<span class="pill">${esc(a.model)}</span>` : ""} <span class="muted">tools: ${esc((a.tools || []).join(", "))}</span></div>`).join("");
-    const steps = (cfg.steps || []).map((s, i) => `<div class="row"><span class="mono">${i + 1}. ${esc(s.name)}</span> → ${esc(s.uses)}${s.argv ? ` <span class="muted">${esc(JSON.stringify(s.argv))}</span>` : ""}${s.gate ? ' <span class="pill warn">gate</span>' : ""}${s.gate_if ? ` <span class="pill warn">gate_if ${esc(s.gate_if)}</span>` : ""}${s.when ? ` <span class="pill warn">when ${esc(s.when)}</span>` : ""}</div>`).join("");
+    const agents = (cfg.agents || []).map((a) => `<div class="row"><span class="mono">${esc(a.name)}</span> (${esc(a.capture_as)}) ${a.model ? `<span class="pill">${esc(a.model)}</span>` : ""} <span class="muted">tools: ${esc((a.tools || []).join(", "))}</span></div>`).join("");
+    const steps = (cfg.steps || []).map((s, i) => `<div class="row"><span class="mono">${i + 1}. ${esc(s.name)}</span> → ${esc(s.uses)}${s.argv ? ` <span class="muted">${esc(JSON.stringify(s.argv))}</span>` : ""}${s.gate ? ' <span class="pill warn">gate</span>' : ""}${s.when ? ` <span class="pill warn">when ${esc(s.when)}</span>` : ""}</div>`).join("");
     const files = (data.files || []).map((f) => `<details><summary class="mono">${esc(f.path)}</summary><pre class="log">${esc(f.content)}</pre></details>`).join("");
     body.innerHTML = `<dl class="kv"><dt>source</dt><dd class="mono">${esc(data.source || "")}</dd>
       <dt>done when</dt><dd class="mono">${esc(JSON.stringify(cfg.done_when || {}))}</dd>

@@ -1,4 +1,11 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import {
   createServer,
   type IncomingMessage,
@@ -10,8 +17,12 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import {
   CONFIG_DIR,
   CONFIG_FILE,
+  defaultPipelineText,
   listNamedPipelines,
+  minimalPipelineText,
+  parsePipeline,
   resolvePipeline,
+  summarizePipeline,
 } from "./config.js";
 import { Executor } from "./executor.js";
 import * as git from "./git.js";
@@ -293,6 +304,95 @@ export async function startService(opts: ServiceOptions): Promise<{
         return;
       }
 
+      if (req.method === "POST" && path === "/validate-config") {
+        const body = await readBody(req).catch(
+          () => ({}) as Record<string, unknown>,
+        );
+        const rawPath = String(body.path ?? "");
+        if (!rawPath) return sendJson(res, 422, { error: "path is required" });
+        const p = resolve(rawPath);
+        if (!existsSync(p))
+          return sendJson(res, 422, {
+            error: `config path not found: ${p}`,
+          });
+        try {
+          let source: string;
+          if (!p.endsWith(".toml")) {
+            source = resolvePipeline(p, opts.configPath).source;
+          } else {
+            parsePipeline(readFileSync(p, "utf8"), p, dirname(p));
+            source = p;
+          }
+          return sendJson(res, 200, { valid: true, source });
+        } catch (e) {
+          return sendJson(res, 422, { error: (e as Error).message });
+        }
+      }
+
+      if (req.method === "POST" && path === "/init") {
+        const body = await readBody(req).catch(
+          () => ({}) as Record<string, unknown>,
+        );
+        const dir = resolve(String(body.dir ?? ""));
+        if (!dir) return sendJson(res, 422, { error: "dir is required" });
+        if (!checkAllowed(dir))
+          return sendJson(res, 422, {
+            error: `workspace outside allowed roots: ${dir}`,
+          });
+        const full = body.full === true;
+        const devDir = join(dir, CONFIG_DIR);
+        mkdirSync(devDir, { recursive: true });
+        const pipelinePath = join(devDir, "pipeline.toml");
+        if (existsSync(pipelinePath))
+          return sendJson(res, 200, {
+            created: false,
+            path: pipelinePath,
+            message: `${pipelinePath} already exists; left untouched`,
+          });
+        writeFileSync(
+          pipelinePath,
+          full ? defaultPipelineText() : minimalPipelineText(),
+        );
+        if (full) {
+          mkdirSync(join(devDir, "agents"), { recursive: true });
+          mkdirSync(join(devDir, "skills", "example"), { recursive: true });
+          writeFileSync(
+            join(devDir, "skills", "example", "SKILL.md"),
+            "# Example skill\n\nDescribe when/how an agent should use this skill.\n",
+          );
+        }
+        return sendJson(res, 200, {
+          created: true,
+          path: pipelinePath,
+          message: `scaffolded ${pipelinePath}${full ? " (full: built-in pipeline copy + example skill)" : " (minimal)"}`,
+        });
+      }
+
+      if (req.method === "POST" && path === "/cleanup-branches") {
+        const body = await readBody(req).catch(
+          () => ({}) as Record<string, unknown>,
+        );
+        const dir = resolve(String(body.dir ?? ""));
+        if (!dir || !existsSync(dir))
+          return sendJson(res, 422, {
+            error: `workspace not found: ${dir}`,
+          });
+        if (!checkAllowed(dir))
+          return sendJson(res, 422, {
+            error: `workspace outside allowed roots: ${dir}`,
+          });
+        if (!git.isRepo(dir))
+          return sendJson(res, 422, { error: "not a git repo" });
+        const branches = git.listAgentBranches(dir, true);
+        const dry = body.dry_run !== false;
+        if (!dry) for (const b of branches) git.deleteBranch(dir, b);
+        return sendJson(res, 200, {
+          branches,
+          deleted: dry ? 0 : branches.length,
+          dry_run: dry,
+        });
+      }
+
       if (req.method === "POST" && path === "/runs") {
         const body = (await readBody(req)) as SubmitBody;
         const ws = body.dir ?? body.workspace ?? body.workspace_dir;
@@ -530,7 +630,7 @@ export async function startService(opts: ServiceOptions): Promise<{
               url.searchParams.get("pipeline_name") || undefined;
             const pipeline = resolvePipeline(
               p,
-              opts.configPath,
+              url.searchParams.get("config_path") || opts.configPath,
               pipelineName || undefined,
             );
             const files: { path: string; content: string }[] = [];
@@ -566,48 +666,10 @@ export async function startService(opts: ServiceOptions): Promise<{
                 }
               }
             }
-            const pr = pipeline.project;
             cfgInfo = {
               source: pipeline.source,
               warnings: pipeline.warnings,
-              config: {
-                agents: pipeline.agents.map((a) => ({
-                  name: a.name,
-                  capture_as: a.captureAs,
-                  model: a.model,
-                  tools: a.tools,
-                })),
-                steps: pipeline.steps.map((s) => ({
-                  name: s.name,
-                  uses: s.uses,
-                  argv: s.argv,
-                  verify: s.verify,
-                  gate: s.gate,
-                  when: s.when || undefined,
-                })),
-                done_when: {
-                  plan: pipeline.doneWhen.plan,
-                  tests_passed: pipeline.doneWhen.testsPassed,
-                  approved: pipeline.doneWhen.approved,
-                  committed: pipeline.doneWhen.committed,
-                },
-                project: {
-                  worktree_supported: pr.worktreeSupported,
-                  worktree_default: pr.worktreeDefault,
-                  commit_to_base: pr.commitToBase,
-                  cleanup_on_failure: pr.cleanupOnFailure,
-                  pause_queue_on_failure: pr.pauseQueueOnFailure,
-                  on_failure: pr.onFailure,
-                  base_branch: pr.baseBranch,
-                  auto_merge_below: pr.autoMergeBelow,
-                  coder_check: pr.coderCheck,
-                  coder_write_tools: pr.coderWriteTools,
-                  reasoning_effort: pr.reasoningEffort,
-                  skills_mode: pr.skillsMode,
-                  ambient_skills: pr.ambientSkills,
-                },
-                mcp_servers: Object.keys(pipeline.mcpServers),
-              },
+              config: summarizePipeline(pipeline),
               files,
               components: files.map((f) => f.path),
             };

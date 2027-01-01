@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -195,6 +195,33 @@ describe("CLI as daemon client", () => {
     ]);
     expect(hist.status).toBe(0);
     expect(hist.stdout).toContain(run_id);
+  }, 60000);
+
+  it("config, init and validate-config go through the daemon", async () => {
+    const repo = makeRepo({ prefix: "piagentic-cli-local-ops-" });
+    writePipeline(repo, SIMPLE_PIPELINE);
+
+    const add = await runCli(["project", "add", repo, "--server", base]);
+    expect(add.status).toBe(0);
+
+    const cfg = await runCli(["config", "--dir", repo, "--server", base]);
+    expect(cfg.status).toBe(0);
+    const parsed = JSON.parse(cfg.stdout) as {
+      config: { steps: { name: string }[]; mcp_servers: unknown };
+    };
+    expect(parsed.config.steps[0].name).toBe("implement");
+    expect(typeof parsed.config.mcp_servers).toBe("object");
+
+    const val = await runCli(["validate-config", repo, "--server", base]);
+    expect(val.status).toBe(0);
+    expect(val.stdout).toContain("valid");
+
+    const fresh = join(tmpdir(), `piagentic-cli-init-${process.pid}`);
+    const init = await runCli(["init", "--dir", fresh, "--server", base]);
+    expect(init.status).toBe(0);
+    expect(existsSync(join(fresh, ".piagentic", "pipeline.toml"))).toBe(true);
+    const initAgain = await runCli(["init", "--dir", fresh, "--server", base]);
+    expect(initAgain.stdout).toContain("already exists");
   }, 60000);
 
   it("errors clearly when the daemon is unreachable", async () => {
