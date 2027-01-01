@@ -74,14 +74,6 @@ table.runs .task-cell { display: block; max-width: 34rem; overflow: hidden; text
 .kv a { color: var(--accent); }
 .actions { display: flex; gap: .5rem; margin: .6rem 0; flex-wrap: wrap; }
 
-/* stepper */
-.stepper { display: flex; gap: 0; margin: .8rem 0; overflow-x: auto; }
-.step { flex: 1; min-width: 5.5rem; text-align: center; font-size: .72rem; color: var(--muted);
-  border-top: 3px solid var(--border); padding-top: .35rem; }
-.step.done { border-color: var(--ok); color: var(--text); }
-.step.current { border-color: var(--warn); color: var(--text); font-weight: 600; }
-.step.failed { border-color: var(--bad); color: var(--bad); font-weight: 600; }
-
 /* tabs */
 .tabs { display: flex; gap: .3rem; border-bottom: 1px solid var(--border); margin-top: 1rem; }
 .tabs button { border: none; border-radius: 0; background: transparent; color: var(--muted);
@@ -141,7 +133,6 @@ dialog select {
   .toast { max-width: none; }
 }
 
-.stepper .step.skipped { opacity: .55; }
 .task-cell { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box;
   -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
   flex: 1; min-width: 0; }

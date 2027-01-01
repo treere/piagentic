@@ -361,34 +361,6 @@ async function showProject(id) {
 }
 
 /* ---------- run detail ---------- */
-function stepperFor(runId, currentStep, outcome) {
-  const evs = state.events[runId] || [];
-  const order = [], lastState = {};
-  const note = (name, st) => { if (!name) return; if (!(name in lastState)) order.push(name); lastState[name] = st; };
-  for (const e of evs) {
-    const d = evData(e);
-    if (e.kind === "step_started") note(d.step, "current");
-    else if (e.kind === "step") note(d.step, d.ok === false ? "failed" : "done");
-    else if (e.kind === "step_skipped") note(d.step, "skipped");
-  }
-  const terminal = ["DONE", "FAILED", "CANCELLED", "INTERRUPTED"].includes(outcome);
-  if (currentStep) note(currentStep, "current");
-  else if (terminal && outcome !== "DONE") order.forEach((n) => { if (lastState[n] === "current") lastState[n] = "failed"; });
-  else if (terminal) order.forEach((n) => { if (lastState[n] === "current") lastState[n] = "done"; });
-  if (!order.length) return `<div class="stepper" id="stepperBox"></div>`;
-  return `<div class="stepper" id="stepperBox">` + order.map((n) => `<div class="step ${lastState[n]}">${esc(n)}</div>`).join("") + `</div>`;
-}
-
-function refreshStepper(runId) {
-  const box = $("#stepperBox");
-  if (box && state.currentRun)
-    box.outerHTML = stepperFor(
-      runId,
-      state.currentRun.current_step,
-      state.currentRun.outcome,
-    );
-}
-
 async function showRun(runId, follow) {
   state.runId = runId;
   let r;
@@ -417,7 +389,6 @@ async function showRun(runId, follow) {
         ${r.integration?.branch ? `<dt>branch</dt><dd class="mono">${esc(r.integration.branch)} @ ${esc((r.integration.commit || "").slice(0, 12))} pushed=${r.integration.pushed}${r.integration.pr_url ? ` · <a href="${esc(r.integration.pr_url)}" target="_blank" rel="noopener">PR</a>` : ""} <button class="copy" id="copyBranch">⧉</button></dd>` : ""}
         ${r.error ? `<dt>error</dt><dd class="error">${esc(r.error.slice(0, 400))}</dd>` : ""}
       </dl>
-      ${stepperFor(runId, r.current_step, r.outcome)}
       ${r.outcome === "QUEUED" ? `<div class="card"><b>Queued</b> — position ${r.queue_position ?? "?"} for this workspace <button id="cancelQueuedBtn" class="danger">Cancel</button></div>` : ""}
       ${r.awaiting_approval ? `<div class="card"><b>Human gate</b> before step <span class="mono">${esc(r.awaiting_approval.step)}</span>
         ${r.awaiting_approval.kind === "stall" ? '<span class="pill warn">stall</span>' : ""}
@@ -685,7 +656,6 @@ function schedulePaint(runId) {
       paintLastAt = performance.now();
       const rid = paintWantedRun;
       if (!rid || state.runId !== rid) return;
-      refreshStepper(rid);
       if (state.tab === "events") paintEvents(rid);
       if (state.tab === "overview") paintSteps(rid);
     });
@@ -713,7 +683,6 @@ async function loadEventsOnce(runId) {
     return;
   }
   if (state.runId === runId && state.currentRun) {
-    refreshStepper(runId);
     renderTab(state.currentRun);
   }
 }
