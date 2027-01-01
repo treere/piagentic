@@ -4,11 +4,11 @@
 TBD - created by archiving change run-queue. Update Purpose after archive.
 ## Requirements
 ### Requirement: Submits always queue instead of failing busy
-A valid submit SHALL be accepted into a QUEUED state when its workspace has queued runs; in in-place mode while a run is executing on that workspace, submit SHALL instead return 409 busy. Worktree runs SHALL use unique keys and never block on the parent workspace.
+A valid submit SHALL be accepted into a QUEUED state even when its workspace already has a running or queued run, in every isolation mode; queued runs for a workspace SHALL execute one at a time in submission order, and worktree runs SHALL use unique keys and never block on the parent workspace.
 
 #### Scenario: Same-workspace burst
-- **WHEN** three tasks are submitted to one workspace while the first is running in-place
-- **THEN** the second submit returns 409 busy instead of queueing behind the executing run
+- **WHEN** three tasks are submitted to one workspace while the first is running
+- **THEN** all are accepted QUEUED and execute in submission order, one at a time
 
 #### Scenario: Cross-workspace progress not blocked
 - **WHEN** the queue head waits on a busy workspace and pool workers are free

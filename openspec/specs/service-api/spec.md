@@ -22,9 +22,9 @@ The system SHALL expose `POST /runs` accepting a task description, workspace dir
 - **WHEN** the target workspace contains an unparseable or invalid `devswarm.toml`
 - **THEN** the service responds `422` naming the file and the reason, and starts nothing
 
-#### Scenario: Busy workspace is rejected
+#### Scenario: Busy workspace queues instead of rejecting
 - **WHEN** a client submits a task for a workspace that already has an active run
-- **THEN** the service responds `409` and leaves the active run untouched
+- **THEN** the service responds `202`, the new run waits `QUEUED` behind the active one, and the response includes its queue position
 
 #### Scenario: Pipeline resolves per submit from the workspace
 - **WHEN** two submits target workspaces with different `devswarm.toml` files
@@ -169,7 +169,7 @@ Project summaries SHALL include `pipelines`: the sorted names of named pipeline 
 - **THEN** that project's entry lists `"bugfix"` in `pipelines`
 
 ### Requirement: Queue endpoint and payload fields
-The service SHALL provide `GET /queue` returning ordered queued entries, and run payloads SHALL include `queue_position` (null unless QUEUED). Submit SHALL return 409 for a busy workspace in in-place mode; worktree submits are accepted.
+The service SHALL provide `GET /queue` returning ordered queued entries, and run payloads SHALL include `queue_position` (null unless QUEUED).
 
 #### Scenario: Busy workspace submit is rejected
 - **WHEN** a client submits in-place while a run executes on that workspace
