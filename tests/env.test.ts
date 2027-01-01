@@ -1,13 +1,10 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionFactory } from "../src/agent-session.js";
 import { Executor } from "../src/executor.js";
 import { DEFAULT_RUN_CONFIG } from "../src/models.js";
 import { RunStore } from "../src/store.js";
 import { loadDotEnv } from "../src/util.js";
+import { commitPipeline, makeRepo, waitForStatus } from "./helpers/repo.js";
 
 const FLAG = "PIAGENTIC_TEST_FLAG_XYZ";
 const origCwd = process.cwd();
@@ -18,20 +15,6 @@ afterEach(() => {
   if (savedFlag === undefined) delete process.env[FLAG];
   else process.env[FLAG] = savedFlag;
 });
-
-function makeRepo(envContent: string | null): string {
-  const dir = mkdtempSync(join(tmpdir(), "piagentic-env-"));
-  const g = (...a: string[]) =>
-    spawnSync("git", a, { cwd: dir, encoding: "utf8" });
-  g("init", "-b", "main");
-  g("config", "user.email", "t@example.com");
-  g("config", "user.name", "Tester");
-  writeFileSync(join(dir, "README.md"), "# demo\n");
-  if (envContent !== null) writeFileSync(join(dir, ".env"), envContent);
-  g("add", "-A");
-  g("commit", "-m", "init");
-  return dir;
-}
 
 function pipelineFor(expected: string, envKey = FLAG): string {
   return `
@@ -50,43 +33,21 @@ committed = false
 `;
 }
 
-function commitPipeline(repo: string, pipeline: string): string {
-  const cfgPath = join(repo, "pipeline.toml");
-  writeFileSync(cfgPath, pipeline);
-  spawnSync("git", ["add", "-A"], { cwd: repo });
-  spawnSync("git", ["commit", "-m", "pipeline"], { cwd: repo });
-  return cfgPath;
-}
-
 const noSession: SessionFactory = async () => {
   throw new Error("command-only pipeline must not create sessions");
 };
 
-async function waitForStatus(
-  store: RunStore,
-  id: string,
-  status: string,
-): Promise<void> {
-  const t0 = Date.now();
-  for (;;) {
-    if (store.getRun(id)?.status === status) return;
-    if (Date.now() - t0 > 20000)
-      throw new Error(`run ${id} never reached ${status}`);
-    await new Promise((r) => setTimeout(r, 50));
-  }
-}
-
 describe("loadDotEnv loader", () => {
   it("workspace .env wins over cwd .env; cwd used only when workspace has none", () => {
-    const ws = makeRepo(`${FLAG}=from-workspace\nOTHER=ws\n`);
-    const cwdDir = makeRepo(`${FLAG}=from-cwd\nCWDONLY=1\n`);
+    const ws = makeRepo({ envContent: `${FLAG}=from-workspace\nOTHER=ws\n` });
+    const cwdDir = makeRepo({ envContent: `${FLAG}=from-cwd\nCWDONLY=1\n` });
     const prev = process.cwd();
     process.chdir(cwdDir);
     try {
       const env = loadDotEnv(ws);
       expect(env[FLAG]).toBe("from-workspace");
       expect(env.CWDONLY).toBeUndefined();
-      const bare = makeRepo(null);
+      const bare = makeRepo();
       expect(loadDotEnv(bare)[FLAG]).toBe("from-cwd");
     } finally {
       process.chdir(prev);
@@ -97,7 +58,7 @@ describe("loadDotEnv loader", () => {
 describe("workspace .env per run (executor/service path)", () => {
   it("command steps see the workspace .env value", async () => {
     delete process.env[FLAG];
-    const repo = makeRepo(`${FLAG}=from-env-file\n`);
+    const repo = makeRepo({ envContent: `${FLAG}=from-env-file\n` });
     const cfgPath = commitPipeline(repo, pipelineFor("from-env-file"));
     const store = new RunStore(`${repo}-runs.db`);
     const exec = new Executor(store, noSession, 2, cfgPath);
@@ -113,7 +74,7 @@ describe("workspace .env per run (executor/service path)", () => {
 
   it("real process env wins per-key over the file", async () => {
     process.env[FLAG] = "from-real-env";
-    const repo = makeRepo(`${FLAG}=from-file\n`);
+    const repo = makeRepo({ envContent: `${FLAG}=from-file\n` });
     const cfgPath = commitPipeline(repo, pipelineFor("from-real-env"));
     const store = new RunStore(`${repo}-runs.db`);
     const exec = new Executor(store, noSession, 2, cfgPath);
@@ -129,8 +90,8 @@ describe("workspace .env per run (executor/service path)", () => {
 
   it("two workspaces keep separate values; process.env unchanged afterwards", async () => {
     delete process.env[FLAG];
-    const repoA = makeRepo(`${FLAG}=value-a\n`);
-    const repoB = makeRepo(`${FLAG}=value-b\n`);
+    const repoA = makeRepo({ envContent: `${FLAG}=value-a\n` });
+    const repoB = makeRepo({ envContent: `${FLAG}=value-b\n` });
     const cfgA = commitPipeline(repoA, pipelineFor("value-a"));
     const cfgB = commitPipeline(repoB, pipelineFor("value-b"));
     const store = new RunStore(`${repoA}-runs.db`);

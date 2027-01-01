@@ -1,5 +1,4 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -7,41 +6,8 @@ import type { SessionFactory } from "../src/agent-session.js";
 import { Executor } from "../src/executor.js";
 import { DEFAULT_RUN_CONFIG, emptyResult } from "../src/models.js";
 import { RunStore } from "../src/store.js";
+import { commitPipeline, makeRepo, taskOf, waitFor } from "./helpers/repo.js";
 import { json, scriptedFactory } from "./helpers/scripted-pi.js";
-
-function makeRepo(): string {
-  const dir = mkdtempSync(join(tmpdir(), "piagentic-exec-"));
-  const g = (...a: string[]) =>
-    spawnSync("git", a, { cwd: dir, encoding: "utf8" });
-  g("init", "-b", "main");
-  g("config", "user.email", "t@example.com");
-  g("config", "user.name", "Tester");
-  writeFileSync(join(dir, "README.md"), "# demo\n");
-  g("add", "-A");
-  g("commit", "-m", "init");
-  return dir;
-}
-function commitPipeline(repo: string, pipeline: string): string {
-  const cfgPath = join(repo, "pipeline.toml");
-  writeFileSync(cfgPath, pipeline);
-  spawnSync("git", ["add", "-A"], { cwd: repo });
-  spawnSync("git", ["commit", "-m", "pipeline"], { cwd: repo });
-  return cfgPath;
-}
-async function waitFor<T>(
-  fn: () => T | undefined | null | false,
-  timeoutMs = 20000,
-): Promise<T> {
-  const t0 = Date.now();
-  for (;;) {
-    const v = fn();
-    if (v) return v;
-    if (Date.now() - t0 > timeoutMs) throw new Error("waitFor timed out");
-    await new Promise((r) => setTimeout(r, 50));
-  }
-}
-const taskOf = (prompt: string): string =>
-  prompt.match(/^Task: (.+)$/m)?.[1]?.trim() ?? "?";
 
 /** Coder fake: records start order, optionally blocks on a gate promise, writes <slug>.txt. */
 function coderFactory(

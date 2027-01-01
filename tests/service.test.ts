@@ -1,23 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type ServiceOptions, startService } from "../src/service.js";
+import { makeRepo, waitFor } from "./helpers/repo.js";
 import { json, scriptedFactory } from "./helpers/scripted-pi.js";
-
-function makeRepo(name: string): string {
-  const dir = mkdtempSync(join(tmpdir(), `piagentic-svc-${name}-`));
-  const g = (...a: string[]) =>
-    spawnSync("git", a, { cwd: dir, encoding: "utf8" });
-  g("init", "-b", "main");
-  g("config", "user.email", "t@example.com");
-  g("config", "user.name", "Tester");
-  writeFileSync(join(dir, "README.md"), "# demo\n");
-  g("add", "-A");
-  g("commit", "-m", "init");
-  return dir;
-}
 
 const PIPELINE = `
 [[steps]]
@@ -56,19 +43,6 @@ const { factory } = scriptedFactory(async ({ prompt }) => {
   };
 });
 
-async function waitFor<T>(
-  fn: () => Promise<T | undefined> | T | undefined,
-  timeoutMs = 20000,
-): Promise<T> {
-  const t0 = Date.now();
-  for (;;) {
-    const v = await fn();
-    if (v !== undefined) return v;
-    if (Date.now() - t0 > timeoutMs) throw new Error("waitFor timed out");
-    await new Promise((r) => setTimeout(r, 80));
-  }
-}
-
 let repo: string;
 let repoB: string;
 let cfgPath: string;
@@ -105,8 +79,8 @@ async function runOutcome(id: string): Promise<string | undefined> {
 }
 
 beforeAll(async () => {
-  repo = makeRepo("a");
-  repoB = makeRepo("b");
+  repo = makeRepo({ prefix: "piagentic-svc-a-" });
+  repoB = makeRepo({ prefix: "piagentic-svc-b-" });
   cfgPath = join(repo, ".piagentic", "pipeline.toml");
   mkdirSync(join(repo, ".piagentic"), { recursive: true });
   writeFileSync(cfgPath, PIPELINE);

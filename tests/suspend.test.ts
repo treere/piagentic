@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { SessionFactory } from "../src/agent-session.js";
@@ -10,40 +9,11 @@ import { DEFAULT_RUN_CONFIG } from "../src/models.js";
 import { type GateRequest, SUSPEND_GATE } from "../src/orchestrator.js";
 import { startService } from "../src/service.js";
 import { RunStore } from "../src/store.js";
+import { makeRepo, waitFor } from "./helpers/repo.js";
 import { json, scriptedFactory } from "./helpers/scripted-pi.js";
 
-function makeRepo(): string {
-  const dir = mkdtempSync(join(tmpdir(), "piagentic-suspend-"));
-  const g = (...a: string[]) =>
-    spawnSync("git", a, { cwd: dir, encoding: "utf8" });
-  g("init", "-b", "main");
-  g("config", "user.email", "t@example.com");
-  g("config", "user.name", "Tester");
-  writeFileSync(join(dir, "README.md"), "# demo\n");
-  g("add", "-A");
-  g("commit", "-m", "init");
-  return dir;
-}
 const git = (dir: string, ...a: string[]) =>
   spawnSync("git", a, { cwd: dir, encoding: "utf8" }).stdout;
-
-async function waitFor<T>(
-  fn: () =>
-    | T
-    | undefined
-    | null
-    | false
-    | Promise<T | undefined | null | false>,
-  timeoutMs = 20000,
-): Promise<T> {
-  const t0 = Date.now();
-  for (;;) {
-    const v = await fn();
-    if (v) return v;
-    if (Date.now() - t0 > timeoutMs) throw new Error("waitFor timed out");
-    await new Promise((r) => setTimeout(r, 100));
-  }
-}
 
 /** Fake Pi factory: coder writes code.txt (or other.txt for "other" tasks), JSON summary. */
 function coderFactory(prompts?: string[]): SessionFactory {

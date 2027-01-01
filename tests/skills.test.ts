@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { runTaskEntry } from "../src/api.js";
 import { parsePipeline } from "../src/config.js";
 import { DEFAULT_RUN_CONFIG } from "../src/models.js";
+import { makeRepo } from "./helpers/repo.js";
 import { json, scriptedFactory } from "./helpers/scripted-pi.js";
 
 const MARKER = "DEMO-SKILL-MARKER-42";
@@ -86,20 +87,12 @@ describe("skills config", () => {
 });
 
 describe("skills wiring to sessions", () => {
-  function makeRepo(mode: string | null): {
+  function makeSkillRepo(mode: string | null): {
     repo: string;
     cfgPath: string;
     skillDir: string;
   } {
-    const repo = mkdtempSync(join(tmpdir(), "piagentic-skills-repo-"));
-    const g = (...a: string[]) =>
-      spawnSync("git", a, { cwd: repo, encoding: "utf8" });
-    g("init", "-b", "main");
-    g("config", "user.email", "t@example.com");
-    g("config", "user.name", "Tester");
-    writeFileSync(join(repo, "README.md"), "# demo\n");
-    g("add", "-A");
-    g("commit", "-m", "init");
+    const repo = makeRepo();
     const cfgDir = join(repo, ".piagentic");
     mkdirSync(join(cfgDir, "skills", "demo"), { recursive: true });
     writeFileSync(
@@ -129,8 +122,8 @@ approved = false
 committed = false
 `,
     );
-    g("add", "-A");
-    g("commit", "-m", "pipeline+skills");
+    spawnSync("git", ["add", "-A"], { cwd: repo });
+    spawnSync("git", ["commit", "-m", "pipeline+skills"], { cwd: repo });
     return { repo, cfgPath, skillDir: join(cfgDir, "skills", "demo") };
   }
 
@@ -140,7 +133,7 @@ committed = false
   });
 
   it("native mode: session request carries mode, ambient and skill paths, prompt stays clean", async () => {
-    const { repo, cfgPath, skillDir } = makeRepo("native");
+    const { repo, cfgPath, skillDir } = makeSkillRepo("native");
     const scripted = scriptedFactory(coderScript);
     const result = await runTaskEntry(
       "Add hello",
@@ -160,7 +153,7 @@ committed = false
   }, 60000);
 
   it("inline mode (default): marker in system prompt, no skill paths", async () => {
-    const { repo, cfgPath } = makeRepo(null);
+    const { repo, cfgPath } = makeSkillRepo(null);
     const scripted = scriptedFactory(coderScript);
     const result = await runTaskEntry(
       "Add hello",

@@ -1,26 +1,12 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { toMcpConfig } from "../src/agent-session.js";
 import { runTaskEntry } from "../src/api.js";
 import { parsePipeline } from "../src/config.js";
 import { DEFAULT_RUN_CONFIG } from "../src/models.js";
+import { makeRepo } from "./helpers/repo.js";
 import { json, scriptedFactory } from "./helpers/scripted-pi.js";
-
-function makeRepo(): string {
-  const dir = mkdtempSync(join(tmpdir(), "piagentic-mcp-"));
-  const g = (...a: string[]) =>
-    spawnSync("git", a, { cwd: dir, encoding: "utf8" });
-  g("init", "-b", "main");
-  g("config", "user.email", "t@example.com");
-  g("config", "user.name", "Tester");
-  writeFileSync(join(dir, "README.md"), "# demo\n");
-  g("add", "-A");
-  g("commit", "-m", "init");
-  return dir;
-}
 
 describe("toMcpConfig mapping", () => {
   it("maps stdio and http definitions", () => {

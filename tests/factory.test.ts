@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import type {
@@ -12,24 +11,12 @@ import { runTaskEntry } from "../src/api.js";
 import { DEFAULT_RUN_CONFIG } from "../src/models.js";
 import type { RunEvent } from "../src/orchestrator.js";
 import { RunStore } from "../src/store.js";
+import { commitPipeline, makeRepo } from "./helpers/repo.js";
 import {
   json,
   scriptedFactory,
   sessionFromScript,
 } from "./helpers/scripted-pi.js";
-
-function makeRepo(): string {
-  const dir = mkdtempSync(join(tmpdir(), "piagentic-repo-"));
-  const g = (...a: string[]) =>
-    spawnSync("git", a, { cwd: dir, encoding: "utf8" });
-  g("init", "-b", "main");
-  g("config", "user.email", "t@example.com");
-  g("config", "user.name", "Tester");
-  writeFileSync(join(dir, "README.md"), "# demo\n");
-  g("add", "-A");
-  g("commit", "-m", "init");
-  return dir;
-}
 
 const PIPELINE = `
 [[steps]]
@@ -365,13 +352,6 @@ committed = false
 });
 
 describe("orchestrator paths", () => {
-  const commitPipeline = (repo: string, pipeline: string): string => {
-    const cfgPath = join(repo, "pipeline.toml");
-    writeFileSync(cfgPath, pipeline);
-    spawnSync("git", ["add", "-A"], { cwd: repo });
-    spawnSync("git", ["commit", "-m", "pipeline"], { cwd: repo });
-    return cfgPath;
-  };
   const ALL_FALSE = `
 [done_when]
 plan = false

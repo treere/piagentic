@@ -17,6 +17,7 @@ import {
   WorkspaceLockBusyError,
   workspaceLockPath,
 } from "../src/workspace-lock.js";
+import { makeRepo } from "./helpers/repo.js";
 import { json, scriptedFactory } from "./helpers/scripted-pi.js";
 
 function tmpWs(): string {
@@ -24,16 +25,7 @@ function tmpWs(): string {
 }
 
 function makeGitRepo(): string {
-  const dir = tmpWs();
-  const g = (...a: string[]) =>
-    spawnSync("git", a, { cwd: dir, encoding: "utf8" });
-  g("init", "-b", "main");
-  g("config", "user.email", "t@example.com");
-  g("config", "user.name", "Tester");
-  writeFileSync(join(dir, "README.md"), "# demo\n");
-  g("add", "-A");
-  g("commit", "-m", "init");
-  return dir;
+  return makeRepo({ prefix: "piagentic-lock-" });
 }
 
 describe("workspace file lock", () => {
