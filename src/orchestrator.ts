@@ -345,7 +345,6 @@ export async function runTask(
   if (resume) {
     if (resume.startedAt) result.startedAt = resume.startedAt;
     result.iterations = resume.iterations;
-    result.phaseHistory = [...resume.phaseHistory];
     result.plan = resume.plan;
     result.testReport = resume.testReport;
     result.review = resume.review;
@@ -842,7 +841,6 @@ export async function runTask(
         startedAt: result.startedAt,
         stepIndex,
         iterations: result.iterations,
-        phaseHistory: [...result.phaseHistory],
         plan: result.plan,
         testReport: result.testReport,
         review: result.review,
@@ -1270,7 +1268,6 @@ export async function runTask(
         continue;
       }
       const phase = step.name;
-      result.phaseHistory.push(phase);
       const stepAgentName = step.uses.startsWith("agent.")
         ? step.uses.slice("agent.".length)
         : null;

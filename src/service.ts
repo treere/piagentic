@@ -148,7 +148,6 @@ function summarize(rec: RunRecord) {
     phase: r.phase,
     status: rec.status,
     iterations: r.iterations,
-    phase_history: r.phaseHistory,
     plan: r.plan,
     test_report: r.testReport,
     review: r.review,

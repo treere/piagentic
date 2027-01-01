@@ -137,7 +137,6 @@ export interface ResumeState {
   startedAt?: string;
   stepIndex: number;
   iterations: number;
-  phaseHistory: string[];
   plan: Plan | null;
   testReport: TestReport | null;
   review: ReviewVerdict | null;
@@ -162,7 +161,6 @@ export interface RunResult {
   iterations: number;
   task: string;
   workspaceDir: string;
-  phaseHistory: string[];
   plan: Plan | null;
   testReport: TestReport | null;
   review: ReviewVerdict | null;
@@ -188,7 +186,6 @@ export function emptyResult(task: string, workspaceDir: string): RunResult {
     iterations: 0,
     task,
     workspaceDir,
-    phaseHistory: [],
     plan: null,
     testReport: null,
     review: null,

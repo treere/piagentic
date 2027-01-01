@@ -114,14 +114,14 @@ function summarize(r: RunRecord) {
   };
 }
 
-function exportMarkdown(rec: RunRecord): string {
+function exportMarkdown(rec: RunRecord, stepHistory: string[]): string {
   const r = rec.result;
   const lines = [
     `# Run ${r.runId} — ${r.outcome}`,
     ``,
     `- Task: ${r.task}`,
     `- Workspace: ${r.workspaceDir}`,
-    `- Phase: ${r.phase} (history: ${r.phaseHistory.join(" → ") || "-"})`,
+    `- Phase: ${r.phase} (history: ${stepHistory.join(" → ") || "-"})`,
     `- Iterations: ${r.iterations}`,
     `- Tokens: ${r.tokensUsed}`,
     `- Started: ${r.startedAt}`,
@@ -437,12 +437,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const id = args._[1];
       const store = new RunStore(dbPath);
       const rec = store.getRun(id);
+      const stepHistory = id
+        ? store
+            .listEvents(id, 0, 10000)
+            .filter((x) => x.event.kind === "step_started")
+            .map((x) => x.event.step ?? "")
+            .filter(Boolean)
+        : [];
       store.close();
       if (!rec) {
         console.error("run not found");
         return 1;
       }
-      const md = exportMarkdown(rec);
+      const md = exportMarkdown(rec, stepHistory);
       const out = get(args, "out");
       if (out) writeFileSync(out, md);
       else console.log(md);
