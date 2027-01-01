@@ -83,8 +83,7 @@ suspends, and you approve, request revisions, or reject when you're
 ready.
 
 Answer from the dashboard gate card, `POST /runs/{id}/answer`
-(`{decision: "approve"|"revise"|"reject", text?}`; `/approve` remains as
-an alias), or the MCP `run_answer` tool. `approve` resumes at the gated
+(`{decision: "approve"|"revise"|"reject", text?}`), or the MCP `run_answer` tool. `approve` resumes at the gated
 step with your text in the coder brief; `revise` jumps back to the
 gate's revise-from step (default: first authoring step) with your text
 as feedback, re-validates, re-checkpoints and asks again, bounded by

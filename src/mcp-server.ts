@@ -216,15 +216,6 @@ async function createMcpControlServer(opts: {
     },
   );
   server.tool(
-    "run_approve",
-    "Resolve a human approval gate for a run",
-    { run_id: z.string(), approved: z.boolean() },
-    async ({ run_id, approved }) =>
-      text(
-        executor.answer(run_id, { decision: approved ? "approve" : "reject" }),
-      ),
-  );
-  server.tool(
     "run_answer",
     "Answer a suspended run's human gate with a decision and optional feedback text that reaches the model on resume",
     {

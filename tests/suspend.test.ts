@@ -425,7 +425,7 @@ describe("executor + service suspend/resume", () => {
     store.close();
   }, 60000);
 
-  it("HTTP: answer endpoint shape, 404/409 semantics, approve alias", async () => {
+  it("HTTP: answer endpoint shape, 404/409 semantics, legacy /approve gone", async () => {
     const repo = makeRepo();
     const cfgPath = join(repo, "pipeline.toml");
     writeFileSync(cfgPath, GATED_PIPELINE);
@@ -494,6 +494,12 @@ describe("executor + service suspend/resume", () => {
         body: JSON.stringify({ decision: "approve" }),
       });
       expect(late.status).toBe(409);
+
+      const legacy = await fetch(`${base}/runs/${runId}/approve`, {
+        method: "POST",
+        body: JSON.stringify({ decision: "approve" }),
+      });
+      expect(legacy.status).toBe(404);
     } finally {
       await svc.close();
     }

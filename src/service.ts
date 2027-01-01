@@ -622,7 +622,7 @@ export async function startService(opts: ServiceOptions): Promise<{
       }
 
       const runMatch = path.match(
-        /^\/runs\/([^/]+)(?:\/(events|diff|retry|approve|answer|promote))?$/,
+        /^\/runs\/([^/]+)(?:\/(events|diff|retry|answer|promote))?$/,
       );
       if (runMatch) {
         const id = decodeURIComponent(runMatch[1]);
@@ -724,13 +724,10 @@ export async function startService(opts: ServiceOptions): Promise<{
             id: nr.result.runId,
           });
         }
-        if (
-          req.method === "POST" &&
-          (action === "approve" || action === "answer")
-        ) {
+        if (req.method === "POST" && action === "answer") {
           const body = await readBody(req);
           const rawDecision =
-            body.decision === "reject" || body.approved === false
+            body.decision === "reject"
               ? "reject"
               : body.decision === "revise"
                 ? "revise"
