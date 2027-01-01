@@ -155,8 +155,8 @@ function exportMarkdown(rec: RunRecord): string {
 }
 
 const MINIMAL_PIPELINE = `# piagentic pipeline (auto-discovered from .piagentic/pipeline.toml)
-# Built-in agents planner/coder/tester/reviewer/integrator are used unless overridden below.
-# Declare your verification here: tester argv or a command step with verify = true.
+# Built-in agents planner/coder/reviewer/integrator are used unless overridden below.
+# Declare your verification here: a command step with verify = true and your test argv.
 
 [[steps]]
 name = "plan"
@@ -174,7 +174,8 @@ retry_from = "implement"
 
 [[steps]]
 name = "test"
-uses = "agent.tester"
+uses = "command"
+verify = true
 phase = "test"
 argv = ["npm", "test"]
 # on_fail = "retry_step"

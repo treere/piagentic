@@ -78,7 +78,6 @@ export interface PipelineConfig {
 const DEFAULT_AGENT_SYSTEM_PROMPTS: Record<string, string> = {
   planner: "You are a senior planner. Respond with a concise engineering plan.",
   coder: "You are a senior engineer. Make the smallest complete code change.",
-  tester: "You are a meticulous tester. Report command results exactly.",
   reviewer:
     "You are a strict reviewer. Approve only verified, minimal changes.",
   integrator:
@@ -162,8 +161,13 @@ export function parsePipeline(
       reasoningEffort: str(r.reasoning_effort),
     };
   });
-  for (const a of agents)
+  for (const a of agents) {
     if (!a.name) throw new Error(`agent without name in ${source}`);
+    if (!["planner", "coder", "reviewer", "integrator"].includes(a.role))
+      throw new Error(
+        `agent '${a.name}' has unknown role '${a.role}' (allowed: planner, coder, reviewer, integrator)`,
+      );
+  }
 
   const steps: StepDef[] = ((raw.steps as unknown[]) ?? []).map((s) => {
     const r = record(s);

@@ -471,13 +471,7 @@ export async function runTask(
 
     const agentByName = new Map(pipeline.agents.map((a) => [a.name, a]));
     const builtins: Record<string, AgentDef> = {};
-    for (const role of [
-      "planner",
-      "coder",
-      "tester",
-      "reviewer",
-      "integrator",
-    ]) {
+    for (const role of ["planner", "coder", "reviewer", "integrator"]) {
       builtins[role] = {
         name: role,
         role,
@@ -486,11 +480,9 @@ export async function runTask(
         tools:
           role === "coder"
             ? ["read", "write"]
-            : role === "tester"
-              ? ["read", "command"]
-              : role === "reviewer"
-                ? ["read", "git_read"]
-                : ["read"],
+            : role === "reviewer"
+              ? ["read", "git_read"]
+              : ["read"],
         model: null,
         skills: [],
         mcp: [],
@@ -498,13 +490,14 @@ export async function runTask(
         reasoningEffort: "",
       };
     }
-    const getAgent = (name: string): AgentDef =>
-      agentByName.get(name) ??
-      builtins[name] ?? {
-        ...builtins.coder,
-        name,
-        role: "coder",
-      };
+    const getAgent = (name: string): AgentDef => {
+      const defined = agentByName.get(name) ?? builtins[name];
+      if (!defined)
+        throw new Error(
+          `unknown agent '${name}': no [[agents]] block defines it and it is not a known role (planner, coder, reviewer, integrator)`,
+        );
+      return defined;
+    };
 
     const sessions = new Map<string, SessionLike>();
     const liveText = new Map<string, { buf: string; lastEmit: number }>();
@@ -1161,6 +1154,21 @@ export async function runTask(
 
     const runStep = async (step: StepDef): Promise<StepOutcome> => {
       if (step.uses === "command") {
+        if (!step.argv.length && step.verify) {
+          result.testReport = {
+            passed: false,
+            incomplete: true,
+            command: "",
+            exitCode: null,
+            outputTail: "",
+            error: "verification incomplete: verify step declares no argv",
+          };
+          return {
+            ok: false,
+            error: "verification incomplete: verify step declares no argv",
+            outputTail: "",
+          };
+        }
         if (!step.argv.length)
           return {
             ok: false,
@@ -1192,43 +1200,6 @@ export async function runTask(
       }
       if (step.uses.startsWith("agent.")) {
         const agent = getAgent(step.uses.slice("agent.".length));
-        if (agent.role === "tester") {
-          if (!step.argv.length) {
-            result.testReport = {
-              passed: false,
-              incomplete: true,
-              command: "",
-              exitCode: null,
-              outputTail: "",
-              error: "tester step has no argv; verification incomplete",
-            };
-            return {
-              ok: false,
-              error: "verification incomplete: tester step declares no argv",
-              outputTail: "",
-            };
-          }
-          const r = await runArgv(
-            execWs,
-            step.argv,
-            config.commandTimeout,
-            opts.env,
-          );
-          const output = redactSecrets(r.output);
-          result.testReport = {
-            passed: r.exit === 0,
-            incomplete: false,
-            command: step.argv.join(" "),
-            exitCode: r.exit,
-            outputTail: tail(output, 3000),
-            error: r.exit === 0 ? "" : `exit ${r.exit}`,
-          };
-          return {
-            ok: r.exit === 0,
-            error: r.exit === 0 ? "" : `tests exited ${r.exit}`,
-            outputTail: tail(output, 2000),
-          };
-        }
         if (agent.role === "integrator") return integrate();
         return runAgentStep(agent, step);
       }

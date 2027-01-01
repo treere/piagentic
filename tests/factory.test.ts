@@ -46,8 +46,9 @@ retry_from = "implement"
 
 [[steps]]
 name = "test"
-uses = "agent.tester"
+uses = "command"
 phase = "test"
+verify = true
 argv = ["node", "-e", "process.exit(0)"]
 on_fail = "retry_step"
 retry_from = "implement"
@@ -154,7 +155,7 @@ describe("automatic software factory (fake Pi sessions)", () => {
     expect(log).toContain("Add hello file");
   }, 60000);
 
-  it("fails when done_when criteria cannot be met (tester without argv)", async () => {
+  it("fails when done_when criteria cannot be met (verify step without argv)", async () => {
     const repo2 = makeRepo();
     const bad = PIPELINE.replace(
       'argv = ["node", "-e", "process.exit(0)"]\n',
@@ -677,5 +678,30 @@ committed = false
     expect(result.outcome).toBe("DONE");
     expect(result.testReport?.passed).toBe(true);
     expect(result.testReport?.command).toContain("process.exit(0)");
+  }, 60000);
+
+  it("unknown agent name fails loudly instead of fabricating a coder", async () => {
+    const repo = makeRepo();
+    const cfgPath = commitPipeline(
+      repo,
+      `
+[[steps]]
+name = "mystery"
+uses = "agent.nosuch"
+phase = "implement"
+${ALL_FALSE}`,
+    );
+    const factory: SessionFactory = async (req) => fakeSession(req, () => "{}");
+    const result = await runTaskEntry(
+      "Add hello file",
+      repo,
+      { ...DEFAULT_RUN_CONFIG },
+      {
+        configPath: cfgPath,
+        sessionFactory: factory,
+      },
+    );
+    expect(result.outcome).toBe("FAILED");
+    expect(result.error).toContain("unknown agent 'nosuch'");
   }, 60000);
 });

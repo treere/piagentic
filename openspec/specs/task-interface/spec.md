@@ -87,7 +87,7 @@ The `serve` command SHALL refuse a non-loopback `--host` unless `DEV_SWARM_TOKEN
 - **THEN** the run's routing uses bugfix even if classified otherwise
 
 ### Requirement: Init scaffolds a minimal setup in the current directory by default
-The `init` command SHALL target the current directory when `--dir` is omitted, and SHALL write a minimal `.devswarm/pipeline.toml` (standard steps, tester argv, done_when, guidance comments) without prompt or skill files. `--full` SHALL reproduce the previous verbose scaffold. Existing overwrite refusals (`--force` required) and workspace validation SHALL be unchanged.
+The `init` command SHALL target the current directory when `--dir` is omitted, and SHALL write a minimal `.devswarm/pipeline.toml` (standard steps, verify command, done_when, guidance comments) without prompt or skill files. `--full` SHALL reproduce the previous verbose scaffold. Existing overwrite refusals (`--force` required) and workspace validation SHALL be unchanged.
 
 #### Scenario: Fresh repo onboarding
 - **WHEN** an operator runs `dev-swarm init` inside a git repository with no config

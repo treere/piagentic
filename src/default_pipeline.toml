@@ -14,12 +14,6 @@ system_prompt = "You are a senior engineer. Make the smallest complete code chan
 tools = ["read", "write"]
 
 [[agents]]
-name = "tester"
-role = "tester"
-system_prompt = "You are a meticulous tester. Report command results exactly."
-tools = ["read", "command"]
-
-[[agents]]
 name = "reviewer"
 role = "reviewer"
 system_prompt = "You are a strict reviewer. Approve only verified, minimal changes."
@@ -45,10 +39,11 @@ retry_from = "implement"
 
 [[steps]]
 name = "test"
-uses = "agent.tester"
+uses = "command"
 phase = "test"
+verify = true
 # Verification is declared here, in the pipeline: add e.g. argv = ["pytest", "-q"].
-# A tester step without argv reports incomplete and the run cannot go DONE.
+# A verify step without argv reports incomplete and the run cannot go DONE.
 on_fail = "retry_step"
 retry_from = "implement"
 

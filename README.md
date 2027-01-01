@@ -61,7 +61,7 @@ run and a service run on the same repo can no longer interleave.
 
 Each run records typed artifacts on its result: `Plan` (planner:
 summary, kind, steps, files to touch — the latter drives the shared
-context pack), `TestReport` (tester and `verify = true` command steps),
+context pack), `TestReport` (`verify = true` command steps),
 `ReviewVerdict` (reviewer, after deterministic risk floors are applied
 on top of the model's verdict), and `IntegrationResult` (integrator's
 git closure: branch, commits, push/PR facts). The coder has no stored

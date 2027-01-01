@@ -34,7 +34,7 @@ The system SHALL execute each task as a run that progresses through ordered phas
 The system SHALL mark a run complete only when a plan exists, code changes are applied, configured verification passes, the reviewer approves, and integration (commit on a task branch) succeeds.
 
 #### Scenario: Missing verification prevents completion
-- **WHEN** no verification is declared in the pipeline (tester step without `argv` and no `verify = true` command step passing)
+- **WHEN** no verification is declared in the pipeline (verify step without `argv` and no `verify = true` command step passing)
 - **THEN** the run SHALL NOT be marked `DONE` and the result reports verification as incomplete with guidance to declare it in the pipeline TOML
 
 ### Requirement: Serialize runs per workspace

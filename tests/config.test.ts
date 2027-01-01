@@ -22,7 +22,7 @@ tools = ["read", "write"]
 
 [[steps]]
 name = "test"
-uses = "agent.tester"
+uses = "command"
 phase = "test"
 argv = ["pytest", "-q"]
 on_fail = "retry_step"
@@ -172,6 +172,25 @@ when = '${when}'
     expect(withWhen('kind < "feature"')).toThrow(/not supported for kind/);
     expect(withWhen('kind == "bugfix" && risk < high')).not.toThrow();
     expect(() => validateWhen('kind == "bugffix"')).toThrow(/bugffix/);
+  });
+
+  it("rejects unknown agent roles at load (tester removed as a role)", () => {
+    const withRole = (role: string) => () =>
+      parsePipeline(
+        `
+[[agents]]
+name = "x"
+role = "${role}"
+[[steps]]
+name = "s"
+uses = "agent.x"
+`,
+        "test",
+      );
+    expect(withRole("tester")).toThrow(/unknown role 'tester'/);
+    expect(withRole("wizard")).toThrow(/unknown role 'wizard'/);
+    expect(withRole("coder")).not.toThrow();
+    expect(withRole("integrator")).not.toThrow();
   });
 
   it("evaluates quoted when expressions against kind", () => {

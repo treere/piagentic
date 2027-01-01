@@ -38,7 +38,7 @@ The system SHALL provide a `validate-config` CLI command that parses a config fi
 - **THEN** the scaffolded pipeline and referenced prompt files validate
 
 ### Requirement: Role-named agents may be implicit
-A step referencing `agent.<role>` where `<role>` is one of planner/coder/tester/reviewer/integrator SHALL resolve to the built-in default agent for that role when no `[[agents]]` block defines that name. An explicit block for the same name SHALL take precedence wholesale.
+A step referencing `agent.<role>` where `<role>` is one of planner/coder/reviewer/integrator SHALL resolve to the built-in default agent for that role when no `[[agents]]` block defines that name. An explicit block for the same name SHALL take precedence wholesale.
 
 #### Scenario: Steps without agent blocks
 - **WHEN** a pipeline's steps use `agent.planner`..`agent.integrator` with no `[[agents]]` section

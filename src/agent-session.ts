@@ -149,8 +149,6 @@ export function toolsForRole(
     if (coderWriteTools || has("write")) tools.push("edit", "write");
     return tools;
   }
-  if (role === "tester")
-    return has("command") ? [...readOnly, "bash"] : readOnly;
   return readOnly;
 }
 
@@ -183,7 +181,7 @@ function extractUsage(messages: unknown[]): { input: number; output: number } {
   return { input, output };
 }
 
-/** Guard extension factory: blocks writes outside workspace / inside .git, and bash escapes for non-tester roles are already impossible (bash not enabled). */
+/** Guard extension factory: blocks writes outside workspace / inside .git, and bash escapes are already impossible for these roles (bash not enabled). */
 function guardExtensionFactory(workspaceRoot: string) {
   const root = resolve(workspaceRoot);
   return (pi: {

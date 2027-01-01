@@ -27,7 +27,8 @@ phase = "implement"
 
 [[steps]]
 name = "test"
-uses = "agent.tester"
+uses = "command"
+verify = true
 phase = "test"
 argv = ["node", "--input-type=module", "-e", "import {readFileSync} from 'node:fs'; process.exit(readFileSync('result.txt','utf8').includes('bad') ? 1 : 0)"]
 
