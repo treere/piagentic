@@ -362,7 +362,7 @@ async function showProject(id) {
 }
 
 /* ---------- run detail ---------- */
-function stepperFor(runId, currentStep, outcome, history) {
+function stepperFor(runId, currentStep, outcome) {
   const evs = state.events[runId] || [];
   const order = [], lastState = {};
   const note = (name, st) => { if (!name) return; if (!(name in lastState)) order.push(name); lastState[name] = st; };
@@ -387,7 +387,6 @@ function refreshStepper(runId) {
       runId,
       state.currentRun.current_step,
       state.currentRun.outcome,
-      state.currentRun.phase_history || [],
     );
 }
 
@@ -419,7 +418,7 @@ async function showRun(runId, follow) {
         ${r.integration?.branch ? `<dt>branch</dt><dd class="mono">${esc(r.integration.branch)} @ ${esc((r.integration.commit || "").slice(0, 12))} pushed=${r.integration.pushed}${r.integration.pr_url ? ` · <a href="${esc(r.integration.pr_url)}" target="_blank" rel="noopener">PR</a>` : ""} <button class="copy" id="copyBranch">⧉</button></dd>` : ""}
         ${r.error ? `<dt>error</dt><dd class="error">${esc(r.error.slice(0, 400))}</dd>` : ""}
       </dl>
-      ${stepperFor(runId, r.current_step, r.outcome, r.phase_history || [])}
+      ${stepperFor(runId, r.current_step, r.outcome)}
       ${r.outcome === "QUEUED" ? `<div class="card"><b>Queued</b> — position ${r.queue_position ?? "?"} for this workspace <button id="cancelQueuedBtn" class="danger">Cancel</button></div>` : ""}
       ${r.awaiting_approval ? `<div class="card"><b>Human gate</b> before step <span class="mono">${esc(r.awaiting_approval.step)}</span>
         ${r.awaiting_approval.kind === "stall" ? '<span class="pill warn">stall</span>' : ""}
