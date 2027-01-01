@@ -583,13 +583,12 @@ async function downloadExport(runId) {
       let idx;
       while ((idx = buf.indexOf("\n\n")) >= 0) {
         const chunk = buf.slice(0, idx); buf = buf.slice(idx + 2);
-        let evKind = "", data = "";
+        let data = "";
         for (const line of chunk.split("\n")) {
-          if (line.startsWith("event: ")) evKind = line.slice(7).trim();
-          else if (line.startsWith("data: ")) data += line.slice(6);
+          if (line.startsWith("data: ")) data += line.slice(6);
         }
         try { data = JSON.parse(data); } catch { /* raw */ }
-        const kind = (data && typeof data === "object" && data.kind) || evKind || "message";
+        const kind = (data && typeof data === "object" && data.kind) || "message";
         if (kind === "done") break;
         cur = { kind, data }; evs.push(cur);
       }
@@ -702,14 +701,13 @@ async function loadEventsOnce(runId) {
       let idx;
       while ((idx = buf.indexOf("\n\n")) >= 0) {
         const chunk = buf.slice(0, idx); buf = buf.slice(idx + 2);
-        let evKind = "", data = "", evId = null;
+        let data = "", evId = null;
         for (const line of chunk.split("\n")) {
-          if (line.startsWith("event: ")) evKind = line.slice(7).trim();
-          else if (line.startsWith("data: ")) data += line.slice(6);
+          if (line.startsWith("data: ")) data += line.slice(6);
           else if (line.startsWith("id: ")) { const n = Number(line.slice(4).trim()); if (!Number.isNaN(n)) evId = n; }
         }
         try { data = JSON.parse(data); } catch { /* raw */ }
-        const kind = (data && typeof data === "object" && data.kind) || evKind || "message";
+        const kind = (data && typeof data === "object" && data.kind) || "message";
         if (kind === "done") continue;
         if (evId != null && seenIds.has(evId)) continue;
         if (evId != null) seenIds.add(evId);
@@ -749,13 +747,11 @@ function followRun(runId, live) {
       schedulePaint(runId);
     };
     const seenIds = new Set((state.events[runId] || []).map((e) => e.id).filter((x) => x != null));
-    // Dual-mode: unnamed events (current server, kind in payload) via
-    // onmessage, plus named-event listeners for older servers that still
-    // emit "event: <kind>" lines. Dedup by event id makes overlap harmless.
-    const onEvt = (e, fallbackKind) => {
+    // Unnamed events only: kind travels in the JSON payload (see service SSE).
+    const onEvt = (e) => {
       let data = e.data;
       try { data = JSON.parse(data); } catch { /* keep raw */ }
-      const kind = (data && typeof data === "object" && data.kind) || fallbackKind || "message";
+      const kind = (data && typeof data === "object" && data.kind) || "message";
       if (kind === "done") { stopFollow(); if (state.runId === runId) showRun(runId, false); return; }
       const n = Number(e.lastEventId);
       const eid = e.lastEventId && !Number.isNaN(n) ? n : null;
@@ -764,7 +760,6 @@ function followRun(runId, live) {
       push(kind, data, e.lastEventId);
     };
     es.onmessage = (e) => onEvt(e);
-    KINDS.forEach((k) => es.addEventListener(k, (e) => onEvt(e, k)));
     es.onerror = () => {
       // readyState 0/1 = the browser is retrying by itself; 2 = CLOSED. If a proxy
       // or the tunnel drops an idle SSE connection while the run is still live,
