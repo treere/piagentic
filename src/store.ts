@@ -51,7 +51,7 @@ export class RunStore {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS runs (
         id TEXT PRIMARY KEY, workspace TEXT NOT NULL, task TEXT NOT NULL,
-        outcome TEXT, phase TEXT, status TEXT NOT NULL,
+        outcome TEXT, status TEXT NOT NULL,
         payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_runs_ws ON runs(workspace, created_at DESC);
@@ -74,9 +74,9 @@ export class RunStore {
       .get(rec.result.runId) as { created_at: string } | undefined;
     this.db
       .prepare(`
-      INSERT INTO runs(id, workspace, task, outcome, phase, status, payload, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET outcome=excluded.outcome, phase=excluded.phase,
+      INSERT INTO runs(id, workspace, task, outcome, status, payload, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET outcome=excluded.outcome,
         status=excluded.status, payload=excluded.payload, updated_at=excluded.updated_at
     `)
       .run(
@@ -84,7 +84,6 @@ export class RunStore {
         rec.result.workspaceDir,
         rec.result.task,
         rec.result.outcome,
-        rec.result.phase,
         rec.status,
         JSON.stringify(rec),
         existing?.created_at ?? now,

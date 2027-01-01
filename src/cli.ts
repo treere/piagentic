@@ -98,7 +98,6 @@ function summarize(r: RunRecord) {
   return {
     run_id: x.runId,
     outcome: x.outcome,
-    phase: x.phase,
     status: r.status,
     iterations: x.iterations,
     task: x.task,
@@ -121,7 +120,7 @@ function exportMarkdown(rec: RunRecord, stepHistory: string[]): string {
     ``,
     `- Task: ${r.task}`,
     `- Workspace: ${r.workspaceDir}`,
-    `- Phase: ${r.phase} (history: ${stepHistory.join(" → ") || "-"})`,
+    `- Steps: ${stepHistory.join(" → ") || "-"}`,
     `- Iterations: ${r.iterations}`,
     `- Tokens: ${r.tokensUsed}`,
     `- Started: ${r.startedAt}`,
@@ -274,15 +273,14 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             console.error(`[${result0(e)}] ${e.step}`);
         },
       });
-      function result0(e: { phase?: string }) {
-        return e.phase ?? "…";
+      function result0(e: { step?: string }) {
+        return e.step ?? "…";
       }
       console.log(
         JSON.stringify(
           {
             run_id: result.runId,
             outcome: result.outcome,
-            phase: result.phase,
             branch: result.integration.branch,
             commit: result.integration.commit,
             pr_url: result.integration.prUrl,
@@ -428,7 +426,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         );
       for (const r of rows)
         console.log(
-          `${r.result.runId} ${r.result.outcome} ${r.result.phase} ${slugify(r.result.task).slice(0, 40)} ${r.result.startedAt}`,
+          `${r.result.runId} ${r.result.outcome} ${slugify(r.result.task).slice(0, 40)} ${r.result.startedAt}`,
         );
       store.close();
       return 0;

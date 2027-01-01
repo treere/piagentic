@@ -61,7 +61,6 @@ export interface RunEvent {
   ts: string;
   kind: string;
   step?: string;
-  phase?: string;
   message?: string;
   data?: Record<string, unknown>;
 }
@@ -113,21 +112,18 @@ function emit(
   kind: string,
   message = "",
   step = "",
-  phase = "",
   data?: Record<string, unknown>,
 ) {
   // Dashboard contract (agentic): every event carries a `data` object with
-  // step/phase/message flattened into it, plus kind-specific extras.
+  // step/message flattened into it, plus kind-specific extras.
   const flat: Record<string, unknown> = { ...(data ?? {}) };
   if (step) flat.step = flat.step ?? step;
-  if (phase) flat.phase = flat.phase ?? phase;
   if (message) flat.message = flat.message ?? message;
   opts.onEvent?.({
     runId: result.runId,
     ts: new Date().toISOString(),
     kind,
     step,
-    phase,
     message,
     data: flat,
   });
@@ -365,7 +361,6 @@ export async function runTask(
 
   const fail = async (msg: string) => {
     result.outcome = opts.signal?.aborted ? "CANCELLED" : "FAILED";
-    result.phase = opts.signal?.aborted ? "cancelled" : "failed";
     result.error = msg;
     result.finishedAt = new Date().toISOString();
     if (pipeline.project.cleanupOnFailure && !worktreePath) {
@@ -607,7 +602,7 @@ export async function runTask(
                         : block.text) ?? "",
                     )
                   : "";
-                emit(opts, result, "progress", "", step.name, "", {
+                emit(opts, result, "progress", "", step.name, {
                   agent: agent.name,
                   stream: ame.type === "thinking_delta" ? "thinking" : "text",
                   text: redactSecrets(oneLine(full || st.buf, 400)),
@@ -629,7 +624,7 @@ export async function runTask(
             if (text) extra.text = redactSecrets(text);
             if (msg?.errorMessage)
               extra.error = oneLine(String(msg.errorMessage), 300);
-            emit(opts, result, "agent_event", "", step.name, "", {
+            emit(opts, result, "agent_event", "", step.name, {
               ...base,
               ...extra,
             });
@@ -637,7 +632,7 @@ export async function runTask(
           }
           if (type === "tool_execution_start") {
             const tool = String(ev.toolName ?? "");
-            emit(opts, result, "agent_event", "", step.name, "", {
+            emit(opts, result, "agent_event", "", step.name, {
               ...base,
               tool,
               args: summarizeToolArgs(tool, ev.args),
@@ -654,13 +649,13 @@ export async function runTask(
               const resultText = summarizeToolResult(ev.result);
               if (resultText) extra.result = resultText;
             }
-            emit(opts, result, "agent_event", "", step.name, "", {
+            emit(opts, result, "agent_event", "", step.name, {
               ...base,
               ...extra,
             });
             return;
           }
-          emit(opts, result, "agent_event", "", step.name, "", base);
+          emit(opts, result, "agent_event", "", step.name, base);
         },
       });
       sessions.set(key, s);
@@ -717,10 +712,9 @@ export async function runTask(
       step: StepDef,
       stepIndex: number,
       kind: "approval" | "stall",
-      phase: string,
     ): Promise<GateOutcome> => {
       if (config.skipApprovals) {
-        emit(opts, result, "approval_auto", "auto-approved", step.name, phase, {
+        emit(opts, result, "approval_auto", "auto-approved", step.name, {
           decision: "approve",
         });
         return { type: "answer", answer: { decision: "approve" } };
@@ -754,7 +748,6 @@ export async function runTask(
             : "approval_granted",
           answer.text ?? "",
           step.name,
-          phase,
           {
             decision: answer.decision,
             text: answer.text ? redactSecrets(answer.text) : undefined,
@@ -768,7 +761,6 @@ export async function runTask(
       step: StepDef,
       stepIndex: number,
       kind: "approval" | "stall",
-      phase: string,
       stallStreakVal: number,
     ): Promise<RunResult> => {
       let checkpoint: CheckpointInfo | null = null;
@@ -854,10 +846,9 @@ export async function runTask(
       };
       result.suspension = { gate, resume: resumeState };
       result.outcome = "SUSPENDED";
-      result.phase = "suspended";
       result.error = "";
       result.finishedAt = "";
-      emit(opts, result, "gate_requested", step.gatePrompt, step.name, phase, {
+      emit(opts, result, "gate_requested", step.gatePrompt, step.name, {
         gate_kind: kind,
         revise_from: step.gateReviseFrom || undefined,
         checkpoint: checkpoint
@@ -870,7 +861,6 @@ export async function runTask(
         "run_suspended",
         `suspended at gate '${step.name}'`,
         step.name,
-        phase,
       );
       return result;
     };
@@ -985,7 +975,7 @@ export async function runTask(
           obj && typeof obj.summary === "string"
             ? obj.summary
             : text.slice(0, 200);
-        emit(opts, result, "coder_changed", summary, step.name, "implement", {
+        emit(opts, result, "coder_changed", summary, step.name, {
           changedFiles: changed,
         });
         if (!obj && changed.length === 0)
@@ -1243,7 +1233,6 @@ export async function runTask(
         "run_resumed",
         `resumed at step '${steps[idx]?.name ?? ""}'`,
         steps[idx]?.name ?? "",
-        steps[idx]?.name ?? "",
       );
     while (idx < steps.length) {
       if (opts.signal?.aborted) {
@@ -1267,7 +1256,6 @@ export async function runTask(
         idx++;
         continue;
       }
-      const phase = step.name;
       const stepAgentName = step.uses.startsWith("agent.")
         ? step.uses.slice("agent.".length)
         : null;
@@ -1284,7 +1272,6 @@ export async function runTask(
         "step_started",
         "",
         step.name,
-        phase,
         step.argv.length
           ? { argv: step.argv, step_kind: step.uses }
           : { step_kind: step.uses },
@@ -1294,9 +1281,9 @@ export async function runTask(
       const skipGateOnce = resumeGateIndex === idx;
       if (skipGateOnce) resumeGateIndex = -1;
       if (step.gate && !skipGateOnce) {
-        const g = await askGate(step, idx, "approval", phase);
+        const g = await askGate(step, idx, "approval");
         if (g.type === "suspend")
-          return await suspendRun(step, idx, "approval", phase, stallStreak);
+          return await suspendRun(step, idx, "approval", stallStreak);
         if (g.type === "error") {
           await fail(g.error);
           return result;
@@ -1317,7 +1304,7 @@ export async function runTask(
             return result;
           }
           result.iterations++;
-          emit(opts, result, "revise", g.answer.text ?? "", step.name, phase, {
+          emit(opts, result, "revise", g.answer.text ?? "", step.name, {
             decision: "revise",
             text: g.answer.text ? redactSecrets(g.answer.text) : undefined,
             revise_from: targetName,
@@ -1348,7 +1335,7 @@ export async function runTask(
       const usageAfter = stepAgentName
         ? (sessions.get(stepAgentName)?.usage() ?? null)
         : null;
-      emit(opts, result, "step", outcome.error, step.name, phase, {
+      emit(opts, result, "step", outcome.error, step.name, {
         ok: outcome.ok,
         step_kind: step.uses,
         duration_ms: Date.now() - stepStartedAt,
@@ -1394,9 +1381,9 @@ export async function runTask(
           `stall gate at step '${step.name}' after ${stallStreak} identical failures`,
         );
         if (!config.skipApprovals) {
-          const g = await askGate(step, idx, "stall", phase);
+          const g = await askGate(step, idx, "stall");
           if (g.type === "suspend")
-            return await suspendRun(step, idx, "stall", phase, stallStreak);
+            return await suspendRun(step, idx, "stall", stallStreak);
           if (g.type === "error" || g.answer.decision === "reject") {
             await fail(
               `stall gate denied at step '${step.name}': ${outcome.error}`,
@@ -1428,7 +1415,6 @@ export async function runTask(
           "retry",
           `iteration ${result.iterations}`,
           step.name,
-          phase,
         );
         continue;
       }
@@ -1463,7 +1449,6 @@ export async function runTask(
       return result;
     }
     result.outcome = "DONE";
-    result.phase = "done";
     result.finishedAt = new Date().toISOString();
     emit(opts, result, "run_finished", "DONE");
     emit(opts, result, "done", "DONE");

@@ -1,14 +1,3 @@
-type Phase =
-  | "plan"
-  | "implement"
-  | "test"
-  | "review"
-  | "integrate"
-  | "done"
-  | "failed"
-  | "cancelled"
-  | "suspended"
-  | "approval";
 type Outcome = "DONE" | "FAILED" | "CANCELLED" | "SUSPENDED";
 type TaskKind = "bugfix" | "feature" | "refactor" | "docs" | "chore";
 type Risk = "low" | "medium" | "high";
@@ -157,7 +146,6 @@ interface SuspensionInfo {
 export interface RunResult {
   runId: string;
   outcome: Outcome;
-  phase: Phase;
   iterations: number;
   task: string;
   workspaceDir: string;
@@ -182,7 +170,6 @@ export function emptyResult(task: string, workspaceDir: string): RunResult {
   return {
     runId: newRunId(),
     outcome: "FAILED",
-    phase: "failed",
     iterations: 0,
     task,
     workspaceDir,

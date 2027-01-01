@@ -145,7 +145,6 @@ function summarize(rec: RunRecord) {
           : rec.status === "AWAITING_HUMAN"
             ? "SUSPENDED"
             : r.outcome,
-    phase: r.phase,
     status: rec.status,
     iterations: r.iterations,
     plan: r.plan,

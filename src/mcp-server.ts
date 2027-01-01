@@ -68,7 +68,6 @@ async function createMcpControlServer(opts: {
         store.listRuns(resolve(p), 100).map((r) => ({
           run_id: r.result.runId,
           outcome: r.result.outcome,
-          phase: r.result.phase,
           task: r.result.task,
         })),
       );
@@ -117,7 +116,6 @@ async function createMcpControlServer(opts: {
           ? {
               run_id,
               outcome: r.result.outcome,
-              phase: r.result.phase,
               status: r.status,
               error: r.result.error,
               integration: r.result.integration,

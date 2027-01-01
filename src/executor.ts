@@ -145,7 +145,6 @@ export class Executor {
       // Workspace was already checkpointed/cleaned at suspend time.
       suspended.status = "CANCELLED";
       suspended.result.outcome = "CANCELLED";
-      suspended.result.phase = "cancelled";
       suspended.result.error = "cancelled while suspended";
       suspended.result.finishedAt = new Date().toISOString();
       suspended.result.suspension = null;
@@ -176,7 +175,6 @@ export class Executor {
         if (rec) {
           rec.status = "CANCELLED";
           rec.result.outcome = "CANCELLED";
-          rec.result.phase = "cancelled";
           rec.result.error = "cancelled while queued";
           rec.result.finishedAt = new Date().toISOString();
           this.store.upsertRun(rec);
@@ -234,7 +232,6 @@ export class Executor {
     const finishFailed = (error: string) => {
       rec.status = "FAILED";
       rec.result.outcome = "FAILED";
-      rec.result.phase = "failed";
       rec.result.error = error;
       rec.result.finishedAt = new Date().toISOString();
       rec.result.suspension = null;
@@ -407,7 +404,6 @@ export class Executor {
       if (rec) {
         rec.status = controller.signal.aborted ? "CANCELLED" : "FAILED";
         rec.result.outcome = rec.status;
-        rec.result.phase = rec.status === "CANCELLED" ? "cancelled" : "failed";
         rec.result.error = (e as Error).message;
         rec.result.finishedAt = new Date().toISOString();
         this.store.upsertRun(rec);

@@ -242,7 +242,7 @@ function paintRuns() {
       <td class="mono">${r.run_id} <button class="copy" data-copy="${r.run_id}" title="copy run id">⧉</button></td>
       <td><span class="task-cell" title="${esc(r.task)}">${esc(r.task)}</span></td>
       <td><span class="pill ${r.outcome}">${r.outcome}${r.outcome === "QUEUED" && r.queue_position ? " #" + r.queue_position : ""}</span></td>
-      <td class="mono" title="${esc(r.phase || "")}">${esc(r.current_step || r.phase)}</td><td>${r.iterations}</td><td class="mono">${fmtTok(r.tokens_used)}</td>
+      <td class="mono">${esc(r.current_step || (r.outcome || "").toLowerCase())}</td><td>${r.iterations}</td><td class="mono">${fmtTok(r.tokens_used)}</td>
       <td class="muted" title="${esc(r.created_at || "")}">${timeago(r.created_at)}</td>
       <td class="muted">${duration(r.started_at || r.created_at, r.finished_at)}</td></tr>`).join("") + `</tbody></table>`;
   body.querySelectorAll("tr[data-run]").forEach((tr) => (tr.onclick = (e) => {
@@ -592,7 +592,7 @@ const EVENT_NOISE = new Set(["agent_start", "agent_end", "turn_start", "turn_end
 function eventInfo(e) {
   const p = e.data && typeof e.data === "object" ? e.data : (typeof e.data === "string" ? { message: e.data } : {});
   const d = p.data && typeof p.data === "object" ? p.data : p;
-  return { p, d, ts: p.ts || e.ts || "", step: p.step || d.step || "", phase: p.phase || d.phase || "" };
+  return { p, d, ts: p.ts || e.ts || "", step: p.step || d.step || "" };
 }
 
 function isNoiseEvent(e) {
@@ -602,8 +602,8 @@ function isNoiseEvent(e) {
 }
 
 function eventLine(e) {
-  const { p, d, ts, step, phase } = eventInfo(e);
-  const parts = [step, phase && phase !== step ? phase : ""].filter(Boolean);
+  const { p, d, ts, step } = eventInfo(e);
+  const parts = step ? [step] : [];
   const flat = (s) => String(s).replace(/\s+/g, " ").trim();
   const clock = String(ts).match(/T(\d{2}:\d{2}:\d{2})/);
   const stamp = clock ? clock[1] + " " : "";
